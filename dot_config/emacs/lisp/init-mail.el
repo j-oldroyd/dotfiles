@@ -223,6 +223,41 @@
 
 (setopt org-html-htmlize-output-type 'css)
 
+;; The code below formats timestamps in emails so that they export nicely.  The
+;;appearance of the timestamp within the buffer should remain unchanged.
+;;BEGIN_GEMINI 1. Define how custom timestamps should look (Date-only
+;;. Date-and-time)
+(setq org-time-stamp-custom-formats
+      '("<%A, %B %e, %Y>" . "<%A, %B %e, %Y at %l:%M %p>"))
+
+;; 2. Enable custom formats ONLY during Org export (avoids buffer navigation quirks)
+(defun my/org-export-enable-custom-timestamps (_backend)
+  (when (bound-and-true-p org-msg-mode)
+    (setq-local org-display-custom-times t)))
+
+(add-hook 'org-export-before-parsing-functions #'my/org-export-enable-custom-timestamps)
+
+;; 3. Strip < > and [ ] brackets from HTML/email exports
+(defun my/org-export-format-timestamps (timestamp backend _info)
+  (if (and (bound-and-true-p org-msg-mode) ; or my/org-msg-exporting-p
+           (org-export-derived-backend-p backend 'html))
+      (let* (;; 1. Strip &lt; &gt; and [ ] brackets while leaving <span> tags intact
+             (clean (replace-regexp-in-string "&[lg]t;\\|[][]" "" timestamp))
+             ;; 2. Normalize multiple spaces (e.g., from %l or %e padding) to a single space
+             (clean (replace-regexp-in-string "  +" " " clean))
+             ;; 3. Collapse "Date at StartTime–Date at EndTime" into "Date from StartTime to EndTime"
+             (clean (replace-regexp-in-string
+                     "\\([^<>]+?\\) at \\([0-9:]+ [AP]M\\)\\(?:--\\|&ndash;\\|&#x2013;\\|–\\)\\1 at \\([0-9:]+ [AP]M\\)"
+                     "\\1 from \\2 to \\3"
+                     clean)))
+        clean)
+    timestamp))
+
+(with-eval-after-load 'ox
+  (add-to-list 'org-export-filter-timestamp-functions
+               #'my/org-export-format-timestamps))
+;;END_GEMINI
+
 ;; Disable fill-paragraph in org-msg to allow mu4e to format=flowed
 ;; each message.  See relevant documentation in mu4e block.
 (use-package messages-are-flowing
