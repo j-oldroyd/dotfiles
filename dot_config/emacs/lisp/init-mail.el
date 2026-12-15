@@ -219,7 +219,8 @@
                                         (".org-font-lock-type-face" nil ((color . "#953800")))
                                         (".org-font-lock-constant-face" nil ((color . "#0550ae")))
                                         (".org-font-lock-builtin-face" nil ((color . "#8250df")))
-                                        (".org-font-lock-doc-face" nil ((color . "#6a737d")))))))
+                                        (".org-font-lock-doc-face" nil ((color . "#6a737d"))))
+                                      org-msg-default-style)))
 
 (setopt org-html-htmlize-output-type 'css)
 
