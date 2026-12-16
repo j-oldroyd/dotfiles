@@ -1,0 +1,81 @@
+# Academic Workflows & Constraints
+
+## 1. LaTeX & Mathematical Document Authoring
+
+Files: `lisp/init-latex.el`, `auctex-styles/zref-clever.el`, `lisp/init-docs.el`, `post-init.el`
+
+- **AUCTeX first**: AUCTeX compatibility is essential for notes, exams, and research papers.
+- **Inline math delimiter convention**: The config enforces `\(` `\)` everywhere rather than `$...$`:
+  - `TeX-electric-math` is `(cons "\\(" "")`
+  - `cdlatex-use-dollar-to-ensure-math` is `nil`
+  - Meow defines the `?m` `inline-math` thing as `("\\(" . "\\)")`
+  - Do not switch math delimiters back to `$...$`.
+- **CDLaTeX + YASnippet TAB integration**: `lisp/init-latex.el` embeds karthink's `cdlatex-in-yas-field` / `yas-next-field-or-cdlatex` bridge on `cdlatex-tab` and `yas-keymap`, alongside `my/yas-try-expanding-auto-snippets` on `post-command-hook` and `my/org-latex-yas` (enabling `latex-mode` snippets in `org-mode`). Modify `yasnippet`, `cdlatex`, or `org-mode` `<tab>` bindings with extreme care so snippet jumps and CDLaTeX expansion do not break.
+- **RefTeX & `zref-clever`**: `reftex-ref-style-default-list` enables `"Default"` and `"Zref-clever"` (`\zcref` on `?z`, `\zcpageref` on `?Z`), backed by the private style hook in `auctex-styles/zref-clever.el`.
+- **PDF Tools & SyncTeX**:
+  - AUCTeX views PDFs in `PDF Tools` with SyncTeX enabled (`TeX-source-correlate-mode t`) and reverts PDF buffers automatically via `TeX-after-compilation-finished-functions`.
+  - `pdf-view-mode` uses `pdf-view-roll-minor-mode`, disables `global-hl-line-mode` locally, and is excluded from `display-line-numbers-mode` via `bugfix-display-line-numbers--turn-on`.
+  - On macOS (`darwin`), `preview-gs-command` points to `/opt/homebrew/bin/gs`.
+- **Writing environment & TeX windows**:
+  - `text-mode` enables `olivetti-mode` (body width `92`), `visual-line-mode`, `adaptive-wrap-prefix-mode` (with `auto-fill-mode -1` and `adaptive-wrap-extra-indent 2`), and `writegood-mode`; `global-jinx-mode` provides spell checking via `libenchant`.
+  - TeX help/error/output buffers open in a right-side window (`window-width . 0.4`) via `display-buffer-alist`, and `my/TeX-error-delete-window` cleans up error windows when dismissed.
+- **Computation, exercises & slides**:
+  - `sage-shell-mode` provides SageTeX commands on `C-c s ...` and `C-c C-z` in `LaTeX-mode-map`.
+  - `my/get-exercise-labels` in `post-init.el` scans XSIM `ID=...` exercise labels for snippets.
+  - `latexdiff` is enabled for diffing TeX drafts; `wvwcslides` is registered in `org-latex-classes` (`lisp/init-org.el`).
+
+---
+
+## 2. Teaching, Course Tracking & Grading
+
+Files: `lisp/init-org.el`, `lisp/init-grading.el`
+
+### Course Management (`lisp/init-org.el`)
+
+- Course files live under `my/courses-directory` (`org/roam/courses` inside `my/cloud-storage`) and are included in `org-agenda-files`.
+- `my/new-course` creates `<code-semester>.org` with `Announcements`, `Deadlines`, `Class log`, and `Follow-ups` headings and assigns an Org-roam ID.
+- Lecture capture templates under `C-c c l` (`a` Announcement, `d` Deadline, `l` Class log, `f` Follow-ups) prompt once per capture for the target course via `my/course-file`.
+- `C-c a C` displays a 14-day agenda of course deadlines.
+
+### Rubric-Based Grading & Assessment (`lisp/init-grading.el`)
+
+- **Master rubric sync**: `grading-sync-rubric` reads `grading-rubric-file` (`rubrics.org`) and propagates criterion titles, tags, and `:MAX:` properties to student subtrees matched by `:RUBRIC_ID:`, preserving `:SCORE:` and feedback bodies. Orphaned criteria are left untouched and listed in `*grading-sync*`. `grading-add-student` creates a new student subtree from the master rubric (`grading-add-student-from-template` uses `grading-questions`).
+- **Learning outcomes**: Outcome tags match `grading-outcome-regexp` (`^LO[0-9]+$`). `grading-outcome-summary`, `grading-outcome-by-student`, and `grading-insert-outcome-summary` generate class-wide and per-student outcome tables.
+- **`org-grader-mode`**: Buffer-local minor mode binding `C-c a` and `SPC a` (via `make-composed-keymap` over Meow's leader) to `a` `grading-add-student`, `e` `grading-export-student`, `i` `grading-leave-comments`, `n` `org-next-visible-heading`, and `s` `grading-set-score`.
+- **Per-student PDF export**: `grading-export-student` and `grading-export-all-students` build isolated Org reports (overall comments, per-question/criterion scores and feedback, and optional `grading-outcome-descriptions` summary) and export them to PDF via `ox-latex` under `grading-feedback-directory` (`feedback/`).
+- **FERPA constraint**: Per-student exports (`grading--student-data`) must read solely from that student's subtree so no other student's scores or comments can leak into another student's file. Never store real student data in tracked files.
+- **Transition note**: Older checkbox-based grading helpers (`my/org-grading-*`, `my/grading-*`) remain in `lisp/init-org.el`; leave them intact unless asked to remove them.
+
+---
+
+## 3. Task Management, Service & Advising
+
+Files: `lisp/init-org.el`, `lisp/init-notes.el`
+
+- **GTD & mobile sync**: `org-gtd` v4 (`org-gtd-update-ack "4.0.0"`, `C-c d ...`) with `org-edna-mode` tracks tasks across `org-gtd-areas-of-focus`: `Home`, `Health`, `Family`, `Teaching`, `Research`, `Advising`, and `Service`. Files sync with mobile `beorg` (`~/Sync/beorg/gtd/` on macOS; `~/beorg/gtd/` on Linux).
+- **Daily dashboard**: `C-c a d` opens an `org-super-agenda` daily view combining today's agenda (`Overdue`, `Scheduled`, `Due soon`) with `NEXT` actions grouped by `:teaching:`, `:research:`, `:service:`, and `:advising:`.
+- **Meeting & advising minutes**: Org-roam dailies (`C-c n j`) include templates for `m` meeting, `r` research meeting, and `a` advising meeting. They link `:person:` nodes via `my/meeting-person-link` and include a `:letter:` subheading to record anecdotes for student recommendation letters.
+- **Org math & Babel**:
+  - `org-mode` enables `toggle-input-method` with `default-input-method "TeX"` for Unicode math symbols in prose, while `my/quail-skip-in-org-math` around `quail-input-method` bypasses Quail inside LaTeX fragments/environments so raw TeX syntax isn't mangled.
+  - `org-latex-preview-mode` uses `dvisvgm` with live updates (requires Org ≥ 10 managed by Elpaca via `:ensure (:wait t)`).
+  - Org Babel loads `octave`, `gnuplot`, `python`, `latex`, and `ob-sagemath` (`:session t` default for `sage`), with `org-confirm-babel-evaluate nil`.
+
+---
+
+## 4. Research, Notes & Proof Assistants
+
+Files: `lisp/init-notes.el`, `lisp/init-lean.el`
+
+- **Org-roam**: Stored in `(expand-file-name "org/roam" my/cloud-storage)` with capture templates `m` (`main`), `r` (`reference note`), `p` (`person`), `j` (`project hub`), and `a` (`article`), plus `org-roam-ui`. `my/org-roam-update-metadata` (`C-c n u`) updates reading status/progress/rating metadata, and `my/org-roam-auto-update-last-modified` refreshes `:LAST_MODIFIED:` on save inside `org-roam-directory`.
+- **Bibliography & document notes**: Zotero + Better BibTeX exports to `my/bibliography-file` (`init-custom.el`), feeding `citar`, `citar-org-roam` (subdir `"references"`, template `"r"`), `citar-embark`, and `org-cite` with CSL styles (`~/Zotero/styles`). `org-noter` and `djvu` support document-attached notes.
+- **Lean 4**: `lisp/init-lean.el` configures `lean4-mode` from `leanprover-community/lean4-mode` (there is a TODO in `post-init.el` to evaluate Nael as an alternative).
+
+---
+
+## 5. Email
+
+Files: `lisp/init-mail.el`, `lisp/init-custom.el`
+
+- **Client & transport**: `mu4e` (`C-c M`, `SPC e`), loaded externally via `my/mu4e-path` (`:ensure nil :elpaca nil`), syncs IMAP via `mbsync -a` and sends via `msmtp`.
+- **Contexts & privacy**: Account addresses and recipient display names are configured via `init-custom.el` (`my/professional-email`, `my/semi-professional-email`, `my/personal-email`, `my/mail-names`). Contexts cover `gmail`, `wvwc-mail`, and `icloud` on `darwin`, and `wvwc-mail` / `math-gmail` on `gnu/linux`.
+- **Org-authored mail**: `org-msg` converts Org compose buffers to `text`/`html` with `tex:dvisvgm`, custom CSS styling, `my/org-export-format-timestamps` (pretty dates without Org brackets in HTML exports), and `messages-are-flowing` to preserve `format=flowed`.
