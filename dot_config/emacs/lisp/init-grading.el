@@ -180,6 +180,44 @@ alone and listed in the *grading-sync* buffer."
              updated added
              (if orphans (format ", %d orphaned" (length orphans)) ""))))
 
+;; BEGIN_GEMINI
+(defun grading--slugify (text)
+  "Convert TEXT into a lowercase hyphen-separated identifier."
+  (string-trim
+   (replace-regexp-in-string "[^[:alnum:]]+" "-" (downcase text))
+   "-+" "-+"))
+
+(defun grading-next-rubric-id ()
+  "Return the next unique `:RUBRIC_ID:' for the current question subtree.
+Uses the enclosing level-1 heading as a slugified prefix (for example,
+\"Q1\" yields \"q1-1\", \"q1-2\", ...) and increments past the highest
+existing numeric suffix for that prefix in the question subtree so
+deleted IDs are never reused.  Falls back to \"item-N\" if point is
+not under a level-1 heading."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (let ((in-question nil)
+            (prefix "item")
+            (max-n 0))
+        (when (ignore-errors (org-back-to-heading t))
+          (while (and (> (org-current-level) 1)
+                      (org-up-heading-safe)))
+          (when (= (org-current-level) 1)
+            (setq in-question t)
+            (let ((slug (grading--slugify (org-get-heading t t t t))))
+              (unless (string-empty-p slug)
+                (setq prefix slug)))))
+        (let ((rx (format "\\`%s-\\([0-9]+\\)\\'" (regexp-quote prefix))))
+          (org-map-entries
+           (lambda ()
+             (when-let* ((id (org-entry-get nil "RUBRIC_ID"))
+                         ((string-match rx id)))
+               (setq max-n (max max-n (string-to-number (match-string 1 id))))))
+           nil (when in-question 'tree)))
+        (format "%s-%d" prefix (1+ max-n))))))
+;; END_GEMINI
+
 ;;; Outcomes
 ;; Convention: each question is a heading with a :SCORE: and :MAX:
 ;; property and outcome tags such as :LO1:LO3:.  Its parent heading is

@@ -9,3 +9,7 @@
 
 # Chezmoi also shouldn't track certain custom variables.
 ~/.config/emacs/custom.el
+
+# Don't track agent files
+.config/emacs/AGENTS.md
+.config/emacs/docs/**
