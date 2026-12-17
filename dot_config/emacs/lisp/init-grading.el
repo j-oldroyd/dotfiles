@@ -80,7 +80,7 @@ Each criterion is a plist with keys :id, :title, :tags and :max."
 (defun grading--criterion-string (crit level)
   "Return Org text for criterion CRIT as a heading at LEVEL, with default score of 0."
   (let ((tags (plist-get crit :tags)))
-    (format "%s %s%s\n:PROPERTIES:\n:RUBRIC_ID: %s\n:SCORE: 0 \n:MAX: %s\n:END:\n"
+    (format "%s %s%s\n:PROPERTIES:\n:RUBRIC_ID: %s\n:SCORE:\n:MAX: %s\n:END:\n"
             (make-string level ?*)
             (plist-get crit :title)
             (if tags (format " :%s:" (string-join tags ":")) "")
@@ -111,7 +111,7 @@ Call with point on the exam heading.  See also
 `grading-add-student-from-template' for the simpler, template-based
 version."
   (interactive "sStudent: ")
-  (let ((level (1+ (org-current-level))))
+  (let ((level (1- grading-student-level)))
     (grading--insert-at-subtree-end
      (concat (format "%s %s\n" (make-string level ?*) name)
              (mapconcat (lambda (q)
@@ -268,7 +268,7 @@ Each entry is (TITLE (OUTCOME-TAGS...) MAX-POINTS)."
                     (org-get-tags nil t))))
          (dolist (lo los)
            (push (list student lo score mx) records))))
-     "SCORE={.}")
+     "SCORE={[^[:space:]]}")
     (nreverse records)))
 
 (defun grading-outcome-summary ()
@@ -342,23 +342,27 @@ above) builds the student from the master rubric instead."
 
 (defcustom grading-feedback-directory "feedback/"
   "Directory for generated feedback files, relative to the gradebook."
-  :type 'directory)
+  :type 'directory
+  :group 'grading)
 
 (defcustom grading-feedback-title nil
   "Title for feedback documents.  Nil means use the gradebook's #+TITLE."
-  :type '(choice (const :tag "Gradebook title" nil) string))
+  :type '(choice (const :tag "Gradebook title" nil) string)
+  :group 'grading)
 
 (defcustom grading-feedback-header
   "#+LATEX_HEADER: \\usepackage[margin=1in]{geometry}
 #+LATEX_HEADER: \\usepackage{amsmath,amssymb,amsthm}
 #+OPTIONS: toc:nil num:nil author:nil date:nil ^:nil"
   "Org export keywords placed at the top of every feedback document."
-  :type 'string)
+  :type 'string
+  :group 'grading)
 
 (defcustom grading-outcome-descriptions nil
   "Alist of (TAG . DESCRIPTION) used in the outcome summary.
 For example: ((\"LO1\" . \"Verify that a set is a basis\"))."
-  :type '(alist :key-type string :value-type string))
+  :type '(alist :key-type string :value-type string)
+  :group 'grading)
 
 ;;;; Reading a student's subtree
 
