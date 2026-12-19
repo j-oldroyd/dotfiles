@@ -274,24 +274,63 @@ Each entry is (TITLE (OUTCOME-TAGS...) MAX-POINTS)."
   "Return SCORE/MAX as a percentage string, or \"\" if MAX is not positive."
   (if (> max 0) (format "%.1f" (* 100.0 (/ (float score) max))) ""))
 
+;; BEGIN_GEMINI
+(defun grading--question-graded-p (crits)
+  "Return non-nil if at least one criterion in CRITS has a `:score'."
+  (cl-some (lambda (c) (plist-get c :score)) crits))
+
 (defun grading--records ()
-  "Return a list of (STUDENT OUTCOME SCORE MAX) for scored entries."
-  (let (records)
+  "Return a list of (STUDENT OUTCOME SCORE MAX) for graded entries.
+For rubric-based questions (subtrees containing `:RUBRIC_ID:' criteria),
+a question is treated as graded once any criterion in it has a non-blank
+`:SCORE:'; unscored criteria in that question contribute 0 to SCORE and
+still contribute their `:MAX:' to MAX.  Completely ungraded questions
+are excluded.  Template-based entries without `:RUBRIC_ID:' children
+continue to require a non-blank `:SCORE:'."
+  (let ((qlevel (1+ grading-student-level))
+        qmarkers records)
     (save-excursion
       (save-restriction
         (widen)
         (org-map-entries
          (lambda ()
-           (let* ((score (string-to-number (org-entry-get nil "SCORE")))
-                  (mx (string-to-number (or (org-entry-get nil "MAX") "0")))
-                  (student (grading--student-at-point))
-                  (los (cl-remove-if-not
-                        (lambda (tag) (string-match-p grading-outcome-regexp tag))
-                        (org-get-tags nil t))))
-             (dolist (lo los)
-               (push (list student lo score mx) records))))
-         "SCORE={[^[:space:]]}")))
+           (when (= (org-current-level) qlevel)
+             (push (point-marker) qmarkers))))
+        (dolist (m (nreverse qmarkers))
+          (goto-char m)
+          (let ((student (grading--student-at-point))
+                crits)
+            (org-map-entries
+             (lambda ()
+               (when (org-entry-get nil "RUBRIC_ID")
+                 (let ((score (org-entry-get nil "SCORE"))
+                       (mx (org-entry-get nil "MAX")))
+                   (push (list :score (and score (not (string-blank-p score))
+                                           (string-to-number score))
+                               :max (string-to-number (or mx "0"))
+                               :tags (org-get-tags nil t))
+                         crits))))
+             nil 'tree)
+            (if crits
+                (when (grading--question-graded-p crits)
+                  (dolist (c (nreverse crits))
+                    (let ((sc (or (plist-get c :score) 0))
+                          (mx (plist-get c :max)))
+                      (dolist (lo (cl-remove-if-not
+                                   (lambda (tag) (string-match-p grading-outcome-regexp tag))
+                                   (plist-get c :tags)))
+                        (push (list student lo sc mx) records)))))
+              ;; Fallback for template-based questions without :RUBRIC_ID: criteria.
+              (let ((score (org-entry-get nil "SCORE")))
+                (when (and score (not (string-blank-p score)))
+                  (let ((sc (string-to-number score))
+                        (mx (string-to-number (or (org-entry-get nil "MAX") "0"))))
+                    (dolist (lo (cl-remove-if-not
+                                 (lambda (tag) (string-match-p grading-outcome-regexp tag))
+                                 (org-get-tags nil t)))
+                      (push (list student lo sc mx) records))))))))))
     (nreverse records)))
+;; END_GEMINI
 
 (defun grading-outcome-summary ()
   "Class-wide totals per outcome, as rows suitable for an Org table."
@@ -444,32 +483,55 @@ where each criterion is a plist with :title :score :max :tags :comment."
   "Return all criteria plists in student DATA."
   (cl-loop for q in (plist-get data :questions) append (cdr q)))
 
+;; BEGIN_GEMINI
 (defun grading--sum (crits key)
-  "Sum KEY (:score or :max) over the graded criteria in CRITS."
+  "Sum KEY (:score or :max) over CRITS.
+Unscored criteria contribute 0 to `:score' and still contribute their
+`:max' to the total."
   (cl-loop for c in crits
-           when (plist-get c :score)
-           sum (plist-get c key)))
+           sum (or (plist-get c key) 0)))
 
-(defun grading--score-string (score mx)
-  "Return \"SCORE/MX\", or \"not graded\" when SCORE is nil."
-  (if score
-      (format "%s/%s" (grading--num score) (grading--num mx))
-    "not graded"))
+(defun grading--score-string (score mx &optional question-graded)
+  "Return a formatted score string for SCORE out of MX.
+When MX is not positive (for example, a Miscellaneous or bonus item),
+omit the denominator so \"10/0\" is never shown.  When SCORE is nil,
+return \"0/MX\" if QUESTION-GRADED is non-nil, or \"not graded\"
+otherwise."
+  (cond
+   (score
+    (if (> mx 0)
+        (format "%s/%s" (grading--num score) (grading--num mx))
+      (format "%s %s" (grading--num score) (if (= (abs score) 1) "pt" "pts"))))
+   (question-graded
+    (if (> mx 0)
+        (format "0/%s" (grading--num mx))
+      "0 pts"))
+   (t "not graded")))
 
 (defun grading--outcome-rows (crits)
-  "Return a sorted list of (OUTCOME SCORE MAX) from the graded CRITS."
+  "Return a sorted list of (OUTCOME SCORE MAX) from CRITS.
+Unscored criteria contribute 0 to SCORE and still contribute their
+`:max' to MAX."
   (let (alist)
     (dolist (c crits)
-      (when (plist-get c :score)
+      (let ((sc (or (plist-get c :score) 0))
+            (mx (or (plist-get c :max) 0)))
         (dolist (tag (plist-get c :tags))
           (when (string-match-p grading-outcome-regexp tag)
             (let ((cell (assoc tag alist)))
               (unless cell
                 (setq cell (list tag 0 0))
                 (push cell alist))
-              (cl-incf (nth 1 cell) (plist-get c :score))
-              (cl-incf (nth 2 cell) (plist-get c :max)))))))
+              (cl-incf (nth 1 cell) sc)
+              (cl-incf (nth 2 cell) mx))))))
     (sort alist (lambda (a b) (string-version-lessp (car a) (car b))))))
+
+(defun grading--ungraded-questions (data)
+  "Return the number of questions in student DATA with criteria but no scores."
+  (cl-count-if (lambda (q)
+                 (and (cdr q)
+                      (not (grading--question-graded-p (cdr q)))))
+               (plist-get data :questions)))
 
 (defun grading--feedback-org (data title)
   "Return the Org source of the feedback report for student DATA."
@@ -485,18 +547,24 @@ where each criterion is a plist with :title :score :max :tags :comment."
       (unless (string-empty-p (plist-get data :comment))
         (insert "* Overall comments\n" (plist-get data :comment) "\n\n"))
       (dolist (q (plist-get data :questions))
-        (let ((crits (cdr q)))
-          (insert (format "* %s (%s/%s)\n" (car q)
+        (let* ((crits (cdr q))
+               (q-graded (grading--question-graded-p crits)))
+          (insert (format "* %s (%s/%s%s)\n" (car q)
                           (grading--num (grading--sum crits :score))
-                          (grading--num (grading--sum crits :max))))
+                          (grading--num (grading--sum crits :max))
+                          (if (or q-graded (null crits)) "" " --- not graded")))
           (dolist (c crits)
-            (insert (format "** %s --- %s\n"
-                            (plist-get c :title)
-                            (grading--score-string (plist-get c :score)
-                                                   (plist-get c :max))))
-            (unless (string-empty-p (plist-get c :comment))
-              (insert (plist-get c :comment) "\n"))
-            (insert "\n"))))
+            (let ((score (plist-get c :score))
+                  (cmx (plist-get c :max))
+                  (comment (plist-get c :comment)))
+              ;; Omit unused zero-max items (e.g., blank Miscellaneous) from the PDF.
+              (unless (and (null score) (<= cmx 0) (string-empty-p comment))
+                (insert (format "** %s --- %s\n"
+                                (plist-get c :title)
+                                (grading--score-string score cmx q-graded)))
+                (unless (string-empty-p comment)
+                  (insert comment "\n"))
+                (insert "\n"))))))
       (let ((rows (grading--outcome-rows all)))
         (when rows
           (insert "* Learning outcomes\n")
@@ -509,6 +577,7 @@ where each criterion is a plist with :title :score :max :tags :comment."
                               (grading--pct (nth 1 r) (nth 2 r))))))
           (insert "\n")))
       (buffer-string))))
+;; END_GEMINI
 
 ;;;; Writing and exporting
 
@@ -551,11 +620,11 @@ where each criterion is a plist with :title :score :max :tags :comment."
   (interactive)
   (let* ((data (grading--student-data))
          (title (grading--gradebook-title))
-         (ungraded (cl-count-if-not (lambda (c) (plist-get c :score))
-                                    (grading--criteria-of data))))
+         (ungraded (grading--ungraded-questions data)))
     (when (or (zerop ungraded)
-              (y-or-n-p (format "%d criteria are not graded yet.  Export anyway? "
-                                ungraded)))
+              (y-or-n-p (format "%d %s not graded yet.  Export anyway? "
+                                ungraded
+                                (if (= ungraded 1) "question is" "questions are"))))
       (let ((pdf (grading--export-feedback-file
                   (grading--write-feedback data title))))
         (message "Wrote %s" pdf)
@@ -593,15 +662,14 @@ before writing any files if two students map to the same filename slug."
                 (puthash slug name seen-slugs)
                 (push data students)))))))
     (dolist (data (nreverse students))
-      (when (cl-some (lambda (c) (null (plist-get c :score)))
-                     (grading--criteria-of data))
+      (when (> (grading--ungraded-questions data) 0)
         (cl-incf incomplete))
       (grading--export-feedback-file
        (grading--write-feedback data title))
       (cl-incf done))
     (message "Exported feedback for %d students%s" done
              (if (> incomplete 0)
-                 (format " (%d with ungraded criteria)" incomplete)
+                 (format " (%d with ungraded questions)" incomplete)
                ""))))
 ;; END_GEMINI
 
