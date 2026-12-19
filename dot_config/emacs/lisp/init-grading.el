@@ -835,7 +835,8 @@ Zero-max criteria leave % Full and % Zero blank."
     (insert (format "%s Assessment Summary\n\n" lvl)
             "#+BEGIN: grading-outcomes\n#+END:\n\n"
             "#+BEGIN: grading-summary\n#+END:\n\n"
-            "#+BEGIN: grading-items\n#+END:\n\n"
+            ;; FIXME: `grading-items' produces a hard-to-read table that is too big.
+            ;; "#+BEGIN: grading-items\n#+END:\n\n"
             "#+BEGIN: grading-outcomes-by-student\n#+END:\n"))
   (org-update-all-dblocks))
 
@@ -1787,35 +1788,35 @@ canned comment body from `grading-rubric-file') via `completing-read'."
 (transient-define-prefix grading-menu ()
   "One-keystroke grading session menu."
   [:description grading--menu-header
-   ["Score"
-    ("f" "Full credit" grading-full-credit :transient t)
-    ("z" "Zero credit" grading-zero-credit :transient t)
-    ("s" "Set score / -N" grading-set-score :transient t)
-    ("x" "Clear score" grading-clear-score :transient t)]
-   ["Navigate"
-    ("n" "Next criterion" grading-next-criterion :transient t)
-    ("p" "Prev criterion" grading-prev-criterion :transient t)
-    ("u" "Next ungraded" grading-next-ungraded :transient t)
-    ("N" "Same item (next student)" grading-next-student-same-criterion :transient t)
-    ("P" "Same item (prev student)" grading-prev-student-same-criterion :transient t)]
-   ["Comments"
-    ("c" "Comment bank" grading-insert-comment :transient t)
-    ("i" "Edit comment" grading-leave-comments)]
-   ["Options & Tools"
-    ("t" "Toggle auto-advance" grading-toggle-auto-advance :transient t)
-    ("d" "Toggle advance dir" grading-toggle-advance-direction :transient t)
-    ("o" "Refresh overlays" grading-refresh-overlays :transient t)
-    ("S" "Sync rubric" grading-sync-rubric :transient t)
-    ("+" "Add rubric item" grading-add-rubric-item :transient t)
-    ("R" "Open rubric" grading-open-rubric)
-    ("a" "Add student" grading-add-student)
-    ("A" "Import roster" grading-add-roster)
-    ("B" "Report blocks" grading-insert-report-blocks)
-    ("C" "Export CSV" grading-export-csv)
-    ("e" "Export student" grading-export-student)
-    ("E" "Export all" grading-export-all-students)
-    ("q" "Done" transient-quit-one)
-    ("RET" "Done" transient-quit-one)]])
+                ["Score"
+                 ("f" "Full credit" grading-full-credit :transient t)
+                 ("z" "Zero credit" grading-zero-credit :transient t)
+                 ("s" "Set score / -N" grading-set-score :transient t)
+                 ("x" "Clear score" grading-clear-score :transient t)]
+                ["Navigate"
+                 ("n" "Next criterion" grading-next-criterion :transient t)
+                 ("p" "Prev criterion" grading-prev-criterion :transient t)
+                 ("u" "Next ungraded" grading-next-ungraded :transient t)
+                 ("N" "Same item (next student)" grading-next-student-same-criterion :transient t)
+                 ("P" "Same item (prev student)" grading-prev-student-same-criterion :transient t)]
+                ["Comments"
+                 ("c" "Comment bank" grading-insert-comment :transient t)
+                 ("i" "Edit comment" grading-leave-comments)]
+                ["Options & Tools"
+                 ("t" "Toggle auto-advance" grading-toggle-auto-advance :transient t)
+                 ("d" "Toggle advance dir" grading-toggle-advance-direction :transient t)
+                 ("o" "Refresh overlays" grading-refresh-overlays :transient t)
+                 ("S" "Sync rubric" grading-sync-rubric :transient t)
+                 ("+" "Add rubric item" grading-add-rubric-item :transient t)
+                 ("R" "Open rubric" grading-open-rubric)
+                 ("a" "Add student" grading-add-student)
+                 ("A" "Import roster" grading-add-roster)
+                 ("B" "Report blocks" grading-insert-report-blocks)
+                 ("C" "Export CSV" grading-export-csv)
+                 ("e" "Export student" grading-export-student)
+                 ("E" "Export all" grading-export-all-students)
+                 ("q" "Done" transient-quit-one)
+                 ("RET" "Done" transient-quit-one)]])
 
 (defvar org-grader-mode-prefix-map (make-sparse-keymap)
   "Prefix keymap for `org-grader-mode'.")
