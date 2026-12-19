@@ -8,6 +8,7 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'subr-x)
+(require 'transient)
 
 ;;; Rubrics
 (defgroup grading nil
@@ -134,7 +135,8 @@ version."
                   (org-up-heading-safe)))
       (unless (= (org-current-level) parent-level)
         (user-error "No enclosing level-%d assignment heading found" parent-level))
-      (grading--insert-at-subtree-end entry))))
+      (grading--insert-at-subtree-end entry))
+    (grading--maybe-refresh-overlays)))
 ;; END_GEMINI
 
 (defun grading--update-criterion (crit)
@@ -197,7 +199,8 @@ alone and listed in the *grading-sync* buffer."
         (display-buffer (current-buffer))))
     (message "Rubric sync: %d criteria updated, %d added%s"
              updated added
-             (if orphans (format ", %d orphaned" (length orphans)) ""))))
+             (if orphans (format ", %d orphaned" (length orphans)) ""))
+    (grading--maybe-refresh-overlays)))
 
 ;; BEGIN_GEMINI
 (defun grading--slugify (text)
@@ -673,32 +676,605 @@ before writing any files if two students map to the same filename slug."
                ""))))
 ;; END_GEMINI
 
-(defun grading-set-score (score)
-  "Set :SCORE: property for rubric item."
-  (interactive (list (completing-read "Score: "
-                                      `(,(org-entry-get nil "MAX"))
-                                      nil nil)))
-  (org-set-property "SCORE" score))
+;; BEGIN_GEMINI
+;;; Interactive Grading
+(defcustom grading-auto-advance t
+  "When non-nil, advance after setting a score."
+  :type 'boolean
+  :group 'grading)
+
+(defcustom grading-advance-direction 'criterion
+  "Where auto-advance moves after scoring a criterion.
+`criterion' moves to the next criterion in the buffer (student-by-student).
+`student-criterion' jumps to the same criterion under the next student."
+  :type '(choice (const :tag "Next criterion" criterion)
+                 (const :tag "Same criterion, next student" student-criterion))
+  :group 'grading)
+
+(defcustom grading-show-score-overlays t
+  "When non-nil, display live score badges on headings in `org-grader-mode'."
+  :type 'boolean
+  :group 'grading)
+
+(defface grading-score-overlay-face
+  '((t :inherit success :weight normal))
+  "Face used for graded score overlays."
+  :group 'grading)
+
+(defface grading-ungraded-overlay-face
+  '((t :inherit shadow :slant italic))
+  "Face used for ungraded score overlays."
+  :group 'grading)
+
+;;;; Context & criterion helpers
+
+(defun grading--criterion-p ()
+  "Return non-nil if the heading at point is a gradable criterion."
+  (and (org-current-level)
+       (or (org-entry-get nil "RUBRIC_ID")
+           (org-entry-get nil "MAX"))
+       t))
+
+(defun grading--assert-gradable ()
+  "Move to the current heading and ensure it is a gradable criterion."
+  (unless (ignore-errors (org-back-to-heading t))
+    (user-error "Point is not inside a heading"))
+  (unless (grading--criterion-p)
+    (user-error "Heading has no :RUBRIC_ID: or :MAX: property")))
+
+(defun grading--assert-criterion ()
+  "Move to the current heading and return its :RUBRIC_ID: or signal an error."
+  (unless (ignore-errors (org-back-to-heading t))
+    (user-error "Point is not inside a heading"))
+  (or (org-entry-get nil "RUBRIC_ID")
+      (user-error "Heading has no :RUBRIC_ID: property")))
+
+(defun grading--question-at-point ()
+  "Return the title of the ancestor heading at `1+' `grading-student-level'."
+  (let ((qlevel (1+ grading-student-level)))
+    (save-excursion
+      (when (and (org-current-level)
+                 (>= (org-current-level) qlevel))
+        (while (and (> (org-current-level) qlevel)
+                    (org-up-heading-safe)))
+        (when (= (org-current-level) qlevel)
+          (org-get-heading t t t t))))))
+
+(defun grading--parse-score-prop ()
+  "Return numeric `:SCORE:' at point, or nil if blank or absent."
+  (let ((raw (org-entry-get nil "SCORE")))
+    (and raw (not (string-blank-p raw)) (string-to-number raw))))
+
+(defun grading--parse-max-prop ()
+  "Return numeric `:MAX:' at point, defaulting to 0."
+  (string-to-number (or (org-entry-get nil "MAX") "0")))
+
+(defun grading--context-summary ()
+  "Return a compact status line describing the grading entry at point."
+  (save-excursion
+    (if (ignore-errors (org-back-to-heading t))
+        (let* ((student (grading--student-at-point))
+               (question (grading--question-at-point))
+               (title (org-get-heading t t t t))
+               (parts (delq nil (list student
+                                      (and (not (equal question student)) question)
+                                      (and (not (equal title question))
+                                           (not (equal title student))
+                                           title))))
+               (badge (when (grading--criterion-p)
+                        (let ((sc (grading--parse-score-prop))
+                              (mx (grading--parse-max-prop)))
+                          (cond
+                           (sc (format "[%s]" (grading--score-string sc mx t)))
+                           ((> mx 0) (format "[—/%s]" (grading--num mx)))
+                           (t "[—]"))))))
+          (concat (string-join parts "  |  ")
+                  (if badge (concat "  " badge) "")))
+      "No heading at point")))
+
+(defun grading--question-has-zero-max-score-p ()
+  "Return non-nil if the enclosing question has a scored zero-max criterion."
+  (let ((qlevel (1+ grading-student-level))
+        found)
+    (save-excursion
+      (when (and (org-current-level)
+                 (>= (org-current-level) qlevel))
+        (while (and (> (org-current-level) qlevel)
+                    (org-up-heading-safe)))
+        (when (= (org-current-level) qlevel)
+          (org-map-entries
+           (lambda ()
+             (when (and (org-entry-get nil "RUBRIC_ID")
+                        (<= (grading--parse-max-prop) 0)
+                        (grading--parse-score-prop))
+               (setq found t)))
+           nil 'tree))))
+    found))
+
+(defun grading--criterion-needs-grade-p ()
+  "Return non-nil if the criterion at point still needs a score."
+  (and (grading--criterion-p)
+       (null (grading--parse-score-prop))
+       (> (grading--parse-max-prop) 0)
+       (not (and (org-entry-get nil "RUBRIC_ID")
+                 (grading--question-has-zero-max-score-p)))))
+
+;;;; Live score overlays
+
+(defun grading--clear-overlays (&optional beg end)
+  "Remove grading score overlays between BEG and END (or the whole buffer)."
+  (remove-overlays beg end 'grading-score-overlay t))
+
+(defun grading--put-score-overlay (pos text face)
+  "Place a score overlay showing TEXT with FACE at buffer position POS."
+  (let ((ov (make-overlay pos pos nil t nil)))
+    (overlay-put ov 'grading-score-overlay t)
+    (overlay-put ov 'after-string (propertize (concat " " text) 'face face))))
+
+(defun grading--apply-overlays-in-region (beg end)
+  "Refresh grading score overlays on headings inside BEG..END."
+  (grading--clear-overlays beg end)
+  (let ((qlevel (1+ grading-student-level)))
+    (save-excursion
+      (save-restriction
+        (narrow-to-region beg end)
+        (org-map-entries
+         (lambda ()
+           (let ((lvl (org-current-level))
+                 (eol (line-end-position)))
+             (cond
+              ((= lvl grading-student-level)
+               (let* ((data (grading--student-data))
+                      (crits (grading--criteria-of data)))
+                 (when crits
+                   (let ((tot (grading--sum crits :score))
+                         (mx (grading--sum crits :max))
+                         (any-graded (grading--question-graded-p crits)))
+                     (if any-graded
+                         (grading--put-score-overlay
+                          eol
+                          (format "[%s/%s · %s%%]"
+                                  (grading--num tot)
+                                  (grading--num mx)
+                                  (grading--pct tot mx))
+                          'grading-score-overlay-face)
+                       (grading--put-score-overlay
+                        eol
+                        (format "[ungraded · /%s]" (grading--num mx))
+                        'grading-ungraded-overlay-face))))))
+              ((= lvl qlevel)
+               (let (crits)
+                 (org-map-entries
+                  (lambda ()
+                    (when (org-entry-get nil "RUBRIC_ID")
+                      (push (list :score (grading--parse-score-prop)
+                                  :max (grading--parse-max-prop))
+                            crits)))
+                  nil 'tree)
+                 (when crits
+                   (let ((tot (grading--sum crits :score))
+                         (mx (grading--sum crits :max)))
+                     (if (grading--question-graded-p crits)
+                         (grading--put-score-overlay
+                          eol
+                          (format "[%s/%s]" (grading--num tot) (grading--num mx))
+                          'grading-score-overlay-face)
+                       (grading--put-score-overlay
+                        eol
+                        (format "[—/%s]" (grading--num mx))
+                        'grading-ungraded-overlay-face))))))
+              ((grading--criterion-p)
+               (let ((sc (grading--parse-score-prop))
+                     (mx (grading--parse-max-prop)))
+                 (cond
+                  (sc
+                   (grading--put-score-overlay
+                    eol
+                    (format "[%s]" (grading--score-string sc mx t))
+                    'grading-score-overlay-face))
+                  ((> mx 0)
+                   (grading--put-score-overlay
+                    eol
+                    (format "[—/%s]" (grading--num mx))
+                    'grading-ungraded-overlay-face)))))))))))))
+
+(defun grading-refresh-overlays ()
+  "Rebuild live score overlays across the entire buffer."
+  (interactive)
+  (save-excursion
+    (save-restriction
+      (widen)
+      (grading--clear-overlays)
+      (when grading-show-score-overlays
+        (grading--apply-overlays-in-region (point-min) (point-max))))))
+
+(defun grading--refresh-student-overlays ()
+  "Refresh score overlays for the student subtree containing point."
+  (when (and (bound-and-true-p org-grader-mode)
+             grading-show-score-overlays)
+    (let (beg end)
+      (save-excursion
+        (save-restriction
+          (widen)
+          (when (and (ignore-errors (org-back-to-heading t))
+                     (>= (org-current-level) grading-student-level))
+            (while (and (> (org-current-level) grading-student-level)
+                        (org-up-heading-safe)))
+            (when (= (org-current-level) grading-student-level)
+              (setq beg (point))
+              (org-end-of-subtree t t)
+              (setq end (point))))))
+      (if (and beg end)
+          (grading--apply-overlays-in-region beg end)
+        (grading-refresh-overlays)))))
+
+(defun grading--maybe-refresh-overlays ()
+  "Refresh all score overlays if `org-grader-mode' and overlays are enabled."
+  (when (and (bound-and-true-p org-grader-mode)
+             grading-show-score-overlays)
+    (grading-refresh-overlays)))
+
+;;;; Fast point entry
+
+(defun grading--parse-score-input (input max-val)
+  "Parse raw score INPUT relative to MAX-VAL and return a normalized string.
+An empty string clears the score.  When MAX-VAL is positive, negative
+input such as \"-1\" is treated as a deduction from MAX-VAL (clamped at 0)."
+  (let ((trimmed (string-trim input)))
+    (cond
+     ((string-empty-p trimmed) "")
+     ((not (string-match-p "\\`[+-]?\\(?:[0-9]+\\(?:\\.[0-9]*\\)?\\|\\.[0-9]+\\)\\'" trimmed))
+      (user-error "Invalid score: %S" input))
+     ((and (> max-val 0) (string-prefix-p "-" trimmed))
+      (grading--num (max 0 (+ max-val (string-to-number trimmed)))))
+     (t
+      (let ((val (string-to-number trimmed)))
+        (when (and (> max-val 0)
+                   (> val max-val)
+                   (not (y-or-n-p (format "Score %s exceeds max %s.  Set anyway? "
+                                          (grading--num val) (grading--num max-val)))))
+          (user-error "Score cancelled"))
+        (grading--num val))))))
+
+(defun grading--apply-score (score-str &optional allow-advance)
+  "Write SCORE-STR to `:SCORE:', refresh overlays, and optionally advance."
+  (org-set-property "SCORE" score-str)
+  (grading--refresh-student-overlays)
+  (if (and allow-advance grading-auto-advance)
+      (grading--maybe-advance)
+    (message "%s" (grading--context-summary))))
+
+(defun grading-set-score (&optional score)
+  "Set `:SCORE:' for the rubric item at point.
+With a numeric prefix argument, apply SCORE directly (negative values
+deduct from `:MAX:' when `:MAX:' is positive).  Otherwise prompt with
+quick completions and support `-N' deduction shorthand."
+  (interactive (list current-prefix-arg))
+  (grading--assert-gradable)
+  (let* ((max-val (grading--parse-max-prop))
+         (raw (cond
+               ((numberp score) (number-to-string score))
+               ((stringp score) score)
+               (t (let ((candidates
+                         (delq nil
+                               (list (when (> max-val 0) (grading--num max-val))
+                                     "0"
+                                     (when (> max-val 1)
+                                       (grading--num (/ max-val 2.0))))))
+                        (prompt (if (> max-val 0)
+                                    (format "Score (max %s, or -N to deduct): "
+                                            (grading--num max-val))
+                                  "Score: ")))
+                    (completing-read prompt candidates nil nil)))))
+         (parsed (grading--parse-score-input raw max-val)))
+    (grading--apply-score parsed t)))
+
+(defun grading-full-credit ()
+  "Award full `:MAX:' points to the criterion at point."
+  (interactive)
+  (grading--assert-gradable)
+  (let ((max-val (grading--parse-max-prop)))
+    (unless (> max-val 0)
+      (user-error "No positive :MAX: on this criterion; use grading-set-score"))
+    (grading--apply-score (grading--num max-val) t)))
+
+(defun grading-zero-credit ()
+  "Award 0 points to the criterion at point."
+  (interactive)
+  (grading--assert-gradable)
+  (grading--apply-score "0" t))
+
+(defun grading-clear-score ()
+  "Clear `:SCORE:' on the criterion at point."
+  (interactive)
+  (grading--assert-gradable)
+  (grading--apply-score "" nil))
+
+;;;; Navigation
+
+(defun grading--reveal-and-report (&optional prefix)
+  "Reveal the heading at point and echo its context summary.
+When PREFIX is non-nil, prepend it to the echo message."
+  (org-reveal)
+  (org-fold-show-entry)
+  (message "%s%s" (if prefix (concat prefix "  ") "") (grading--context-summary)))
+
+(defun grading-next-criterion ()
+  "Jump to the next gradable criterion heading."
+  (interactive)
+  (let ((orig (point))
+        found)
+    (while (and (not found) (outline-next-heading))
+      (when (grading--criterion-p)
+        (setq found t)))
+    (if found
+        (progn (grading--reveal-and-report) t)
+      (goto-char orig)
+      (message "No next criterion")
+      nil)))
+
+(defun grading-prev-criterion ()
+  "Jump to the previous gradable criterion heading."
+  (interactive)
+  (let ((orig (point))
+        found)
+    (while (and (not found) (outline-previous-heading))
+      (when (grading--criterion-p)
+        (setq found t)))
+    (if found
+        (progn (grading--reveal-and-report) t)
+      (goto-char orig)
+      (message "No previous criterion")
+      nil)))
+
+(defun grading-next-ungraded ()
+  "Jump to the next criterion that still needs a score, wrapping once."
+  (interactive)
+  (let ((orig (point))
+        found wrapped)
+    (while (and (not found) (outline-next-heading))
+      (when (grading--criterion-needs-grade-p)
+        (setq found t)))
+    (unless found
+      (setq wrapped t)
+      (goto-char (point-min))
+      (when (and (org-at-heading-p) (grading--criterion-needs-grade-p))
+        (setq found t))
+      (while (and (not found) (outline-next-heading))
+        (when (grading--criterion-needs-grade-p)
+          (setq found t))))
+    (if found
+        (progn (grading--reveal-and-report (when wrapped "(wrapped)")) t)
+      (goto-char orig)
+      (message "All criteria are graded!")
+      nil)))
+
+(defun grading--jump-same-item (direction)
+  "Jump to the matching criterion, question, or student in DIRECTION (+1 or -1)."
+  (unless (ignore-errors (org-back-to-heading t))
+    (user-error "Point is not inside a heading"))
+  (let* ((orig (point))
+         (level (org-current-level))
+         (qlevel (1+ grading-student-level))
+         (id (org-entry-get nil "RUBRIC_ID"))
+         (qname (when (= level qlevel) (org-get-heading t t t t)))
+         (matcher
+          (cond
+           (id (lambda () (equal (org-entry-get nil "RUBRIC_ID") id)))
+           (qname (lambda ()
+                    (and (= (org-current-level) qlevel)
+                         (equal (org-get-heading t t t t) qname))))
+           ((= level grading-student-level)
+            (lambda () (= (org-current-level) grading-student-level)))
+           (t (user-error "Point is not on a criterion, question, or student heading"))))
+         (step (if (> direction 0) #'outline-next-heading #'outline-previous-heading))
+         found)
+    (while (and (not found) (funcall step))
+      (when (funcall matcher)
+        (setq found t)))
+    (if found
+        (progn (grading--reveal-and-report) t)
+      (goto-char orig)
+      (message "No %s student with matching item"
+               (if (> direction 0) "next" "previous"))
+      nil)))
+
+(defun grading-next-student-same-criterion ()
+  "Jump to the same criterion, question, or student heading on the next student."
+  (interactive)
+  (grading--jump-same-item 1))
+
+(defun grading-prev-student-same-criterion ()
+  "Jump to the same criterion, question, or student heading on the previous student."
+  (interactive)
+  (grading--jump-same-item -1))
+
+(defun grading--maybe-advance ()
+  "Advance point according to `grading-advance-direction'."
+  (if (eq grading-advance-direction 'student-criterion)
+      (grading-next-student-same-criterion)
+    (grading-next-criterion)))
+
+(defun grading-open-rubric ()
+  "Open `grading-rubric-file' in another window."
+  (interactive)
+  (find-file-other-window (expand-file-name grading-rubric-file)))
+
+;;;; Comments & reusable comment bank
 
 (defun grading-leave-comments ()
-  "Move into body of the rubric item to leave comments."
+  "Move to the end of the current entry's body to add comments."
   (interactive)
-  (org-end-of-meta-data t)
-  (open-line 1)
-  (unless meow-insert-mode
-    (meow-insert-mode)))
+  (unless (ignore-errors (org-back-to-heading t))
+    (user-error "Point is not inside a heading"))
+  (org-fold-show-entry)
+  (let* ((end (save-excursion (outline-next-heading) (point)))
+         (start (progn (org-end-of-meta-data t) (point)))
+         (body (if (< start end) (buffer-substring-no-properties start end) "")))
+    (if (string-blank-p body)
+        (progn
+          (goto-char start)
+          (cond
+           ((not (bolp)) (insert "\n"))
+           ((= start end) (open-line 1))))
+      (goto-char end)
+      (skip-chars-backward " \t\n")
+      (insert "\n")))
+  (when (and (fboundp 'meow-insert-mode)
+             (not (bound-and-true-p meow-insert-mode)))
+    (meow-insert-mode 1)))
 
-(defvar-keymap org-grader-mode-prefix-map
-  :doc "Prefix keymap for `org-grader-mode'."
-  "a" #'grading-add-student
-  "e" #'grading-export-student
-  "i" #'grading-leave-comments
-  "n" #'org-next-visible-heading
-  "s" #'grading-set-score)
+(defun grading--collect-comments (rubric-id)
+  "Return unique comments used under RUBRIC-ID, ordered by descending frequency.
+Includes any non-empty body under the matching criterion in
+`grading-rubric-file' as canned suggestions."
+  (let ((counts (make-hash-table :test #'equal)))
+    (save-excursion
+      (save-restriction
+        (widen)
+        (org-map-entries
+         (lambda ()
+           (when (equal (org-entry-get nil "RUBRIC_ID") rubric-id)
+             (let ((body (grading--entry-body)))
+               (unless (string-empty-p body)
+                 (puthash body (1+ (gethash body counts 0)) counts)))))
+         nil)))
+    (let ((rubric-file (expand-file-name grading-rubric-file)))
+      (when (file-exists-p rubric-file)
+        (grading--call-in-org-file
+         rubric-file
+         (lambda ()
+           (org-map-entries
+            (lambda ()
+              (when (equal (org-entry-get nil "RUBRIC_ID") rubric-id)
+                (let ((body (grading--entry-body)))
+                  (when (and (not (string-empty-p body))
+                             (not (gethash body counts)))
+                    (puthash body 0 counts)))))
+            nil)))))
+    (let (items)
+      (maphash (lambda (text count) (push (cons text count) items)) counts)
+      (mapcar #'car
+              (sort items (lambda (a b)
+                            (if (= (cdr a) (cdr b))
+                                (string< (car a) (car b))
+                              (> (cdr a) (cdr b)))))))))
 
-(defvar-keymap org-grader-mode-map
-  :doc "Keymap for `org-grader-mode'."
-  "C-c a" org-grader-mode-prefix-map)
+(defun grading-insert-comment (&optional comment)
+  "Insert COMMENT into the current criterion body using the comment bank.
+Offers previously used comments for the same `:RUBRIC_ID:' (plus any
+canned comment body from `grading-rubric-file') via `completing-read'."
+  (interactive)
+  (let* ((id (grading--assert-criterion))
+         (choice (string-trim
+                  (or comment
+                      (completing-read (format "Comment (%s): " id)
+                                       (grading--collect-comments id)
+                                       nil nil))))
+         (existing (grading--entry-body)))
+    (cond
+     ((string-empty-p choice)
+      (message "No comment inserted"))
+     ((and (not (string-empty-p existing))
+           (member choice (split-string existing "\n" t)))
+      (message "Comment already present"))
+     (t
+      (save-excursion
+        (org-back-to-heading t)
+        (let* ((end (save-excursion (outline-next-heading) (point)))
+               (start (progn (org-end-of-meta-data t) (point)))
+               (body (if (< start end) (buffer-substring-no-properties start end) "")))
+          (if (string-blank-p body)
+              (progn
+                (goto-char start)
+                (when (not (bolp)) (insert "\n"))
+                (insert choice "\n"))
+            (goto-char end)
+            (skip-chars-backward " \t\n")
+            (insert "\n" choice "\n"))))
+      (message "Inserted comment on %s" id)))))
+
+;;;; Toggles, transient menu & minor mode
+
+(defun grading-toggle-auto-advance ()
+  "Toggle `grading-auto-advance'."
+  (interactive)
+  (setq grading-auto-advance (not grading-auto-advance))
+  (message "Grading auto-advance: %s" (if grading-auto-advance "ON" "OFF")))
+
+(defun grading-toggle-advance-direction ()
+  "Toggle `grading-advance-direction' between criterion and student-criterion."
+  (interactive)
+  (setq grading-advance-direction
+        (if (eq grading-advance-direction 'criterion)
+            'student-criterion
+          'criterion))
+  (message "Grading advance direction: %s" grading-advance-direction))
+
+(defun grading--menu-header ()
+  "Return the header string for `grading-menu'."
+  (format "Grader: %s   [advance: %s (%s)]"
+          (grading--context-summary)
+          (if grading-auto-advance "on" "off")
+          (if (eq grading-advance-direction 'criterion) "criterion" "next-student")))
+
+(transient-define-prefix grading-menu ()
+  "One-keystroke grading session menu."
+  [:description grading--menu-header
+   ["Score"
+    ("f" "Full credit" grading-full-credit :transient t)
+    ("z" "Zero credit" grading-zero-credit :transient t)
+    ("s" "Set score / -N" grading-set-score :transient t)
+    ("x" "Clear score" grading-clear-score :transient t)]
+   ["Navigate"
+    ("n" "Next criterion" grading-next-criterion :transient t)
+    ("p" "Prev criterion" grading-prev-criterion :transient t)
+    ("u" "Next ungraded" grading-next-ungraded :transient t)
+    ("N" "Same item (next student)" grading-next-student-same-criterion :transient t)
+    ("P" "Same item (prev student)" grading-prev-student-same-criterion :transient t)]
+   ["Comments"
+    ("c" "Comment bank" grading-insert-comment :transient t)
+    ("i" "Edit comment" grading-leave-comments)]
+   ["Options & Tools"
+    ("t" "Toggle auto-advance" grading-toggle-auto-advance :transient t)
+    ("d" "Toggle advance dir" grading-toggle-advance-direction :transient t)
+    ("o" "Refresh overlays" grading-refresh-overlays :transient t)
+    ("S" "Sync rubric" grading-sync-rubric :transient t)
+    ("R" "Open rubric" grading-open-rubric)
+    ("a" "Add student" grading-add-student)
+    ("e" "Export student" grading-export-student)
+    ("E" "Export all" grading-export-all-students)
+    ("q" "Done" transient-quit-one)
+    ("RET" "Done" transient-quit-one)]])
+
+(defvar org-grader-mode-prefix-map (make-sparse-keymap)
+  "Prefix keymap for `org-grader-mode'.")
+
+(dolist (binding `(("." . ,#'grading-menu)
+                   ("G" . ,#'grading-menu)
+                   ("g" . ,#'grading-menu)
+                   ("a" . ,#'grading-add-student)
+                   ("c" . ,#'grading-insert-comment)
+                   ("e" . ,#'grading-export-student)
+                   ("E" . ,#'grading-export-all-students)
+                   ("f" . ,#'grading-full-credit)
+                   ("i" . ,#'grading-leave-comments)
+                   ("n" . ,#'grading-next-criterion)
+                   ("N" . ,#'grading-next-student-same-criterion)
+                   ("o" . ,#'grading-refresh-overlays)
+                   ("p" . ,#'grading-prev-criterion)
+                   ("P" . ,#'grading-prev-student-same-criterion)
+                   ("R" . ,#'grading-open-rubric)
+                   ("s" . ,#'grading-set-score)
+                   ("S" . ,#'grading-sync-rubric)
+                   ("u" . ,#'grading-next-ungraded)
+                   ("x" . ,#'grading-clear-score)
+                   ("z" . ,#'grading-zero-credit)))
+  (keymap-set org-grader-mode-prefix-map (car binding) (cdr binding)))
+
+(defvar org-grader-mode-map (make-sparse-keymap)
+  "Keymap for `org-grader-mode'.")
+(keymap-set org-grader-mode-map "C-c a" org-grader-mode-prefix-map)
 
 (define-minor-mode org-grader-mode
   "Minor mode with keybindings for Org-mode rubric grading."
@@ -707,23 +1283,34 @@ before writing any files if two students map to the same filename slug."
   :keymap org-grader-mode-map
   :global nil
   (if org-grader-mode
-      (let* ((raw-leader (or (default-value 'meow-keypad-leader-dispatch)
-                             (alist-get 'leader (default-value 'meow-keymap-alist))))
-             (base-keymap (cond ((keymapp raw-leader) raw-leader)
-                                ((and (symbolp raw-leader) (boundp raw-leader))
-                                 (symbol-value raw-leader))
-                                (t (make-sparse-keymap))))
-             (overlay-map (make-sparse-keymap))
-             (local-leader (make-composed-keymap overlay-map base-keymap)))
-        (keymap-set overlay-map "a" org-grader-mode-prefix-map)
-        (if (default-value 'meow-keypad-leader-dispatch)
-            (setq-local meow-keypad-leader-dispatch local-leader)
-          (setq-local meow-keymap-alist
-                      (cons `(leader . ,local-leader)
-                            (assq-delete-all 'leader
-                                             (copy-alist (default-value 'meow-keymap-alist)))))))
+      (progn
+        (when (or (boundp 'meow-keypad-leader-dispatch)
+                  (boundp 'meow-keymap-alist))
+          (let* ((raw-leader (or (and (boundp 'meow-keypad-leader-dispatch)
+                                      (default-value 'meow-keypad-leader-dispatch))
+                                 (and (boundp 'meow-keymap-alist)
+                                      (alist-get 'leader (default-value 'meow-keymap-alist)))))
+                 (base-keymap (cond ((keymapp raw-leader) raw-leader)
+                                    ((and (symbolp raw-leader) (boundp raw-leader))
+                                     (symbol-value raw-leader))
+                                    (t (make-sparse-keymap))))
+                 (overlay-map (make-sparse-keymap))
+                 (local-leader (make-composed-keymap overlay-map base-keymap)))
+            (keymap-set overlay-map "a" org-grader-mode-prefix-map)
+            (if (and (boundp 'meow-keypad-leader-dispatch)
+                     (default-value 'meow-keypad-leader-dispatch))
+                (setq-local meow-keypad-leader-dispatch local-leader)
+              (when (boundp 'meow-keymap-alist)
+                (setq-local meow-keymap-alist
+                            (cons `(leader . ,local-leader)
+                                  (assq-delete-all 'leader
+                                                   (copy-alist (default-value 'meow-keymap-alist)))))))))
+        (when grading-show-score-overlays
+          (grading-refresh-overlays)))
+    (grading--clear-overlays)
     (kill-local-variable 'meow-keypad-leader-dispatch)
     (kill-local-variable 'meow-keymap-alist)))
+;; END_GEMINI
 
 (provide 'init-grading)
 ;;; init-grading.el ends here
