@@ -78,7 +78,7 @@ Each criterion is a plist with keys :id, :title, :tags and :max."
             (nreverse result))))
 
 (defun grading--criterion-string (crit level)
-  "Return Org text for criterion CRIT as a heading at LEVEL, with default score of 0."
+  "Return Org text for criterion CRIT as a heading at LEVEL, with an empty score."
   (let ((tags (plist-get crit :tags)))
     (format "%s %s%s\n:PROPERTIES:\n:RUBRIC_ID: %s\n:SCORE:\n:MAX: %s\n:END:\n"
             (make-string level ?*)
@@ -105,18 +105,37 @@ Each criterion is a plist with keys :id, :title, :tags and :max."
   (unless (bolp) (insert "\n"))
   (insert string))
 
+;; BEGIN_GEMINI
 (defun grading-add-student (name)
-  "Add a heading for NAME below the current heading, built from the master rubric.
-Call with point on the exam heading.  See also
+  "Add a heading for NAME built from the master rubric.
+Inserts the new student at `grading-student-level' at the end of the
+enclosing assignment heading (level `1-' `grading-student-level'), so
+this may be called from anywhere inside the assignment—including from
+another student or criterion heading.  See also
 `grading-add-student-from-template' for the simpler, template-based
 version."
   (interactive "sStudent: ")
-  (let ((level (1- grading-student-level)))
-    (grading--insert-at-subtree-end
-     (concat (format "%s %s\n" (make-string level ?*) name)
-             (mapconcat (lambda (q)
-                          (grading--question-string (car q) (cdr q) (1+ level)))
-                        (grading--rubric) "")))))
+  (let* ((level grading-student-level)
+         (parent-level (1- level))
+         (rubric (grading--rubric))
+         (entry (concat (format "%s %s\n" (make-string level ?*) name)
+                        (mapconcat (lambda (q)
+                                     (grading--question-string (car q) (cdr q) (1+ level)))
+                                   rubric ""))))
+    (if (<= parent-level 0)
+        (progn
+          (goto-char (point-max))
+          (unless (bolp) (insert "\n"))
+          (insert entry))
+      (unless (and (org-current-level)
+                   (>= (org-current-level) parent-level))
+        (user-error "Point is not inside a level-%d assignment heading" parent-level))
+      (while (and (> (org-current-level) parent-level)
+                  (org-up-heading-safe)))
+      (unless (= (org-current-level) parent-level)
+        (user-error "No enclosing level-%d assignment heading found" parent-level))
+      (grading--insert-at-subtree-end entry))))
+;; END_GEMINI
 
 (defun grading--update-criterion (crit)
   "Update the entry at point from CRIT, leaving :SCORE: and the body alone."
@@ -232,7 +251,7 @@ not under a level-1 heading."
   '(("Q1" ("LO1") 10)
     ("Q2" ("LO1" "LO2") 10)
     ("Q3" ("LO3") 15))
-  "Question template used by `grading-add-student'.
+  "Question template used by `grading-add-student-from-template'.
 Each entry is (TITLE (OUTCOME-TAGS...) MAX-POINTS)."
   :type '(repeat (list string (repeat string) integer))
   :group 'grading)
@@ -258,17 +277,20 @@ Each entry is (TITLE (OUTCOME-TAGS...) MAX-POINTS)."
 (defun grading--records ()
   "Return a list of (STUDENT OUTCOME SCORE MAX) for scored entries."
   (let (records)
-    (org-map-entries
-     (lambda ()
-       (let* ((score (string-to-number (org-entry-get nil "SCORE")))
-              (mx (string-to-number (or (org-entry-get nil "MAX") "0")))
-              (student (grading--student-at-point))
-              (los (cl-remove-if-not
-                    (lambda (tag) (string-match-p grading-outcome-regexp tag))
-                    (org-get-tags nil t))))
-         (dolist (lo los)
-           (push (list student lo score mx) records))))
-     "SCORE={[^[:space:]]}")
+    (save-excursion
+      (save-restriction
+        (widen)
+        (org-map-entries
+         (lambda ()
+           (let* ((score (string-to-number (org-entry-get nil "SCORE")))
+                  (mx (string-to-number (or (org-entry-get nil "MAX") "0")))
+                  (student (grading--student-at-point))
+                  (los (cl-remove-if-not
+                        (lambda (tag) (string-match-p grading-outcome-regexp tag))
+                        (org-get-tags nil t))))
+             (dolist (lo los)
+               (push (list student lo score mx) records))))
+         "SCORE={[^[:space:]]}")))
     (nreverse records)))
 
 (defun grading-outcome-summary ()
@@ -285,12 +307,12 @@ Each entry is (TITLE (OUTCOME-TAGS...) MAX-POINTS)."
                      rows))
              totals)
     (append '(("Outcome" "Score" "Max" "%") hline)
-            (sort rows (lambda (a b) (string< (car a) (car b)))))))
+            (sort rows (lambda (a b) (string-version-lessp (car a) (car b)))))))
 
 (defun grading-outcome-by-student ()
   "Percentage per student (rows) per outcome (columns)."
   (let* ((records (grading--records))
-         (los (sort (delete-dups (mapcar #'cadr records)) #'string<))
+         (los (sort (delete-dups (mapcar #'cadr records)) #'string-version-lessp))
          (students (delete-dups (delq nil (mapcar #'car records)))))
     (append
      (list (cons "Student" los) 'hline)
@@ -447,7 +469,7 @@ where each criterion is a plist with :title :score :max :tags :comment."
                 (push cell alist))
               (cl-incf (nth 1 cell) (plist-get c :score))
               (cl-incf (nth 2 cell) (plist-get c :max)))))))
-    (sort alist (lambda (a b) (string< (car a) (car b))))))
+    (sort alist (lambda (a b) (string-version-lessp (car a) (car b))))))
 
 (defun grading--feedback-org (data title)
   "Return the Org source of the feedback report for student DATA."
@@ -496,13 +518,19 @@ where each criterion is a plist with :title :score :max :tags :comment."
       (car (cdr (assoc "TITLE" (org-collect-keywords '("TITLE")))))
       "Feedback"))
 
+;; BEGIN_GEMINI
+(defun grading--student-slug (name)
+  "Return a safe filename slug for student NAME, signaling an error if empty."
+  (let ((slug (grading--slugify name)))
+    (when (string-empty-p slug)
+      (user-error "Cannot derive feedback filename from student name %S" name))
+    slug))
+;; END_GEMINI
+
 (defun grading--write-feedback (data title)
   "Write the Org feedback file for student DATA and return its path."
   (let* ((dir (expand-file-name grading-feedback-directory))
-         (slug (string-trim
-                (replace-regexp-in-string
-                 "[^[:alnum:]]+" "-" (downcase (plist-get data :name)))
-                "-+" "-+"))
+         (slug (grading--student-slug (plist-get data :name)))
          (file (expand-file-name (concat slug ".org") dir)))
     (make-directory dir t)
     (with-temp-file file
@@ -533,14 +561,17 @@ where each criterion is a plist with :title :score :max :tags :comment."
         (message "Wrote %s" pdf)
         pdf))))
 
+;; BEGIN_GEMINI
 ;;;###autoload
 (defun grading-export-all-students ()
   "Export a feedback PDF for every student heading in the buffer.
 Headings at `grading-student-level' with no rubric criteria beneath them
-(such as an Outcomes or Summary section) are skipped."
+(such as an Outcomes or Summary section) are skipped.  Signals an error
+before writing any files if two students map to the same filename slug."
   (interactive)
   (let ((title (grading--gradebook-title))
-        markers (done 0) (incomplete 0))
+        (seen-slugs (make-hash-table :test #'equal))
+        markers students (done 0) (incomplete 0))
     (save-excursion
       (save-restriction
         (widen)
@@ -548,20 +579,31 @@ Headings at `grading-student-level' with no rubric criteria beneath them
          (lambda ()
            (when (= (org-current-level) grading-student-level)
              (push (point-marker) markers))))
+        ;; Collect and validate all slugs before writing any files.
         (dolist (m (nreverse markers))
           (goto-char m)
           (let ((data (grading--student-data)))
             (when (cl-some #'cdr (plist-get data :questions))
-              (when (cl-some (lambda (c) (null (plist-get c :score)))
-                             (grading--criteria-of data))
-                (cl-incf incomplete))
-              (grading--export-feedback-file
-               (grading--write-feedback data title))
-              (cl-incf done))))))
+              (let* ((name (plist-get data :name))
+                     (slug (grading--student-slug name))
+                     (prev (gethash slug seen-slugs)))
+                (when prev
+                  (user-error "Duplicate feedback filename slug %S for students %S and %S"
+                              slug prev name))
+                (puthash slug name seen-slugs)
+                (push data students)))))))
+    (dolist (data (nreverse students))
+      (when (cl-some (lambda (c) (null (plist-get c :score)))
+                     (grading--criteria-of data))
+        (cl-incf incomplete))
+      (grading--export-feedback-file
+       (grading--write-feedback data title))
+      (cl-incf done))
     (message "Exported feedback for %d students%s" done
              (if (> incomplete 0)
                  (format " (%d with ungraded criteria)" incomplete)
                ""))))
+;; END_GEMINI
 
 (defun grading-set-score (score)
   "Set :SCORE: property for rubric item."
@@ -591,7 +633,7 @@ Headings at `grading-student-level' with no rubric criteria beneath them
   "C-c a" org-grader-mode-prefix-map)
 
 (define-minor-mode org-grader-mode
-  "Toggle My Custom mode."
+  "Minor mode with keybindings for Org-mode rubric grading."
   :init-value nil
   :lighter " Grader"
   :keymap org-grader-mode-map
