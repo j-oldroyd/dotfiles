@@ -36,6 +36,17 @@
   :type 'file
   :group 'grading)
 
+;; BEGIN_GEMINI
+(defun grading--rubric-file ()
+  "Return the expanded path to the active master rubric file.
+Checks the inherited `:RUBRIC_FILE:' property at point before falling
+back to `grading-rubric-file'."
+  (expand-file-name
+   (or (and (derived-mode-p 'org-mode)
+            (org-entry-get nil "RUBRIC_FILE" t))
+       grading-rubric-file)))
+;; END_GEMINI
+
 (defun grading--call-in-org-file (file fn)
   "Call FN with point in a buffer holding FILE's contents, in Org mode.
 If FILE is already being visited, use that buffer so unsaved edits are
@@ -59,7 +70,7 @@ hooks, prompts and leftover buffers of `find-file-noselect'."
 (defun grading--rubric ()
   "Return an alist (QUESTION . CRITERIA) read from `grading-rubric-file'.
 Each criterion is a plist with keys :id, :title, :tags and :max."
-  (let ((file (expand-file-name grading-rubric-file))
+  (let ((file (grading--rubric-file))
         result)
     (grading--call-in-org-file
      file
@@ -145,62 +156,277 @@ version."
   (org-set-tags (plist-get crit :tags))
   (org-set-property "MAX" (format "%s" (or (plist-get crit :max) 0))))
 
+;; BEGIN_GEMINI
 (defun grading-sync-rubric ()
   "Propagate the master rubric to every student, preserving scores and feedback.
-Criteria are matched by :RUBRIC_ID:.  New criteria are appended to the end of
-the matching question.  Criteria that no longer exist in the master are left
-alone and listed in the *grading-sync* buffer."
+Criteria are matched by `:RUBRIC_ID:'.  New criteria are appended to the
+end of the matching question, and newly added questions are appended to
+the end of each student subtree.  Criteria that no longer exist in the
+master are left alone and listed in the `*grading-sync*' buffer.
+
+When the current heading inherits a `:RUBRIC_FILE:' property and
+`grading-student-level' is greater than 1, syncing is scoped to the
+enclosing assignment subtree."
   (interactive)
   (let ((rubric (grading--rubric))
         (qlevel (1+ grading-student-level))
-        markers orphans (updated 0) (added 0))
+        (scoped (and (> grading-student-level 1)
+                     (org-entry-get nil "RUBRIC_FILE" t)))
+        smarkers orphans (updated 0) (added 0) (added-questions 0))
     (save-excursion
       (save-restriction
-        (widen)
-        ;; Collect question entries first, so edits don't disturb the scan.
+        (if scoped
+            (let ((parent-level (1- grading-student-level)))
+              (while (and (org-current-level)
+                          (> (org-current-level) parent-level)
+                          (org-up-heading-safe)))
+              (if (and (org-current-level) (= (org-current-level) parent-level))
+                  (org-narrow-to-subtree)
+                (widen)))
+          (widen))
+        ;; Collect student entries that hold rubric criteria or matching questions.
         (org-map-entries
          (lambda ()
-           (when (and (= (org-current-level) qlevel)
-                      (assoc (org-get-heading t t t t) rubric))
-             (push (grading--marker) markers))))
-        (dolist (m (nreverse markers))
-          (goto-char m)
-          (let* ((qname (org-get-heading t t t t))
-                 (student (grading--student-at-point))
-                 (crits (cdr (assoc qname rubric)))
-                 (existing (make-hash-table :test #'equal))
-                 (seen (make-hash-table :test #'equal)))
+           (when (= (org-current-level) grading-student-level)
+             (let (is-student)
+               (org-map-entries
+                (lambda ()
+                  (when (or (org-entry-get nil "RUBRIC_ID")
+                            (and (= (org-current-level) qlevel)
+                                 (assoc (org-get-heading t t t t) rubric)))
+                    (setq is-student t)))
+                nil 'tree)
+               (when is-student
+                 (push (grading--marker) smarkers))))))
+        (dolist (sm (nreverse smarkers))
+          (goto-char sm)
+          (let ((student (org-get-heading t t t t))
+                (qmap (make-hash-table :test #'equal)))
             (org-map-entries
              (lambda ()
-               (let ((id (org-entry-get nil "RUBRIC_ID")))
-                 (when id (puthash id (grading--marker) existing))))
+               (when (= (org-current-level) qlevel)
+                 (puthash (org-get-heading t t t t) (grading--marker) qmap)))
              nil 'tree)
-            (dolist (c crits)
-              (let* ((id (plist-get c :id))
-                     (cm (gethash id existing)))
-                (puthash id t seen)
-                (if cm
-                    (progn (goto-char cm)
-                           (grading--update-criterion c)
-                           (cl-incf updated))
-                  (goto-char m)
+            (dolist (q rubric)
+              (let* ((qname (car q))
+                     (crits (cdr q))
+                     (qm (gethash qname qmap)))
+                (if qm
+                    (progn
+                      (goto-char qm)
+                      (let ((existing (make-hash-table :test #'equal))
+                            (seen (make-hash-table :test #'equal)))
+                        (org-map-entries
+                         (lambda ()
+                           (let ((id (org-entry-get nil "RUBRIC_ID")))
+                             (when id (puthash id (grading--marker) existing))))
+                         nil 'tree)
+                        (dolist (c crits)
+                          (let* ((id (plist-get c :id))
+                                 (cm (gethash id existing)))
+                            (puthash id t seen)
+                            (if cm
+                                (progn (goto-char cm)
+                                       (grading--update-criterion c)
+                                       (cl-incf updated))
+                              (goto-char qm)
+                              (grading--insert-at-subtree-end
+                               (grading--criterion-string c (1+ qlevel)))
+                              (cl-incf added))))
+                        (maphash (lambda (id _cm)
+                                   (unless (gethash id seen)
+                                     (push (format "%s / %s / %s" student qname id) orphans)))
+                                 existing)))
+                  (goto-char sm)
                   (grading--insert-at-subtree-end
-                   (grading--criterion-string c (1+ qlevel)))
-                  (cl-incf added))))
-            (maphash (lambda (id _cm)
-                       (unless (gethash id seen)
-                         (push (format "%s / %s / %s" student qname id) orphans)))
-                     existing)))))
+                   (grading--question-string qname crits qlevel))
+                  (cl-incf added-questions)
+                  (cl-incf added (length crits)))))))))
     (when orphans
       (with-current-buffer (get-buffer-create "*grading-sync*")
         (erase-buffer)
         (insert "Criteria no longer in the master rubric (left untouched):\n")
         (dolist (o (nreverse orphans)) (insert "  " o "\n"))
         (display-buffer (current-buffer))))
-    (message "Rubric sync: %d criteria updated, %d added%s"
+    (message "Rubric sync: %d criteria updated, %d added%s%s"
              updated added
+             (if (> added-questions 0)
+                 (format " (%d new questions)" added-questions)
+               "")
              (if orphans (format ", %d orphaned" (length orphans)) ""))
     (grading--maybe-refresh-overlays)))
+
+(defun grading-add-rubric-item (qname title tags max-val)
+  "Add a new criterion to QNAME in the master rubric and sync all students.
+TITLE is the criterion headline text, TAGS is a list of tag strings, and
+MAX-VAL is the maximum points (number or numeric string).  After syncing,
+move point onto the newly inserted criterion for the current student."
+  (interactive
+   (let* ((q (or (grading--question-at-point)
+                 (completing-read "Question: " (mapcar #'car (grading--rubric)) nil nil)))
+          (t-str (string-trim (read-string (format "Criterion (%s): " q))))
+          (tags-raw (read-string "Tags (e.g., LO1 LO2): "))
+          (max-raw (string-trim (read-string "Max points (default 0): "))))
+     (when (string-empty-p t-str)
+       (user-error "Criterion title cannot be empty"))
+     (when (and (not (string-empty-p max-raw))
+                (not (string-match-p "\\`[+-]?\\(?:[0-9]+\\(?:\\.[0-9]*\\)?\\|\\.[0-9]+\\)\\'" max-raw)))
+       (user-error "Invalid max points: %S" max-raw))
+     (list q
+           t-str
+           (cl-remove-if #'string-empty-p (split-string tags-raw "[:[:space:]]+" t))
+           (if (string-empty-p max-raw) "0" max-raw))))
+  (let* ((rubric-file (grading--rubric-file))
+         (student (grading--student-at-point))
+         (gradebook-buf (current-buffer))
+         (max-str (if (numberp max-val) (grading--num max-val) (string-trim (format "%s" max-val))))
+         (clean-tags (cl-remove-if #'string-empty-p (or tags nil)))
+         (tag-str (if clean-tags (format " :%s:" (string-join clean-tags ":")) ""))
+         (visited (find-buffer-visiting rubric-file))
+         (rbuf (or visited (find-file-noselect rubric-file)))
+         new-id)
+    (unwind-protect
+        (with-current-buffer rbuf
+          (save-excursion
+            (save-restriction
+              (widen)
+              (goto-char (point-min))
+              (let (qpos)
+                (org-map-entries
+                 (lambda ()
+                   (when (and (not qpos)
+                              (= (org-current-level) 1)
+                              (equal (org-get-heading t t t t) qname))
+                     (setq qpos (point)))))
+                (if qpos
+                    (goto-char qpos)
+                  (goto-char (point-max))
+                  (unless (bolp) (insert "\n"))
+                  (setq qpos (point))
+                  (insert (format "* %s\n" qname))
+                  (goto-char qpos)))
+              (setq new-id (grading-next-rubric-id))
+              (grading--insert-at-subtree-end
+               (format "** %s%s\n:PROPERTIES:\n:RUBRIC_ID: %s\n:MAX: %s\n:END:\n"
+                       title tag-str new-id max-str))
+              (save-buffer))))
+      (unless visited
+        (kill-buffer rbuf)))
+    (with-current-buffer gradebook-buf
+      (grading-sync-rubric)
+      (when student
+        (let (target)
+          (save-excursion
+            (save-restriction
+              (widen)
+              (org-map-entries
+               (lambda ()
+                 (when (and (not target)
+                            (equal (grading--student-at-point) student)
+                            (equal (org-entry-get nil "RUBRIC_ID") new-id))
+                   (setq target (point)))))))
+          (when target
+            (goto-char target)
+            (grading--reveal-and-report))))
+      new-id)))
+
+(defun grading--csv-first-field (line)
+  "Extract the first field from CSV LINE, supporting double quotes."
+  (let ((s (string-trim-left line)))
+    (if (string-prefix-p "\"" s)
+        (let ((i 1) (len (length s)) (chars nil) done)
+          (while (and (< i len) (not done))
+            (let ((ch (aref s i)))
+              (cond
+               ((and (= ch ?\") (< (1+ i) len) (= (aref s (1+ i)) ?\"))
+                (push ?\" chars)
+                (setq i (+ i 2)))
+               ((= ch ?\")
+                (setq done t))
+               (t
+                (push ch chars)
+                (setq i (1+ i))))))
+          (string-trim (concat (nreverse chars))))
+      (string-trim (car (split-string s ","))))))
+
+(defun grading--read-roster-names (file)
+  "Read student names from plain-text or CSV roster FILE.
+Blank lines and lines starting with `#' are ignored.  For `.csv' files,
+the first column is extracted and a common header row is skipped."
+  (let ((is-csv (string-suffix-p ".csv" (downcase file)))
+        (first-row t)
+        names)
+    (with-temp-buffer
+      (insert-file-contents file)
+      (dolist (line (split-string (buffer-string) "\r?\n"))
+        (let ((trimmed (string-trim line)))
+          (unless (or (string-empty-p trimmed)
+                      (string-prefix-p "#" trimmed))
+            (let ((name (if is-csv (grading--csv-first-field trimmed) trimmed)))
+              (cond
+               ((and is-csv first-row
+                     (member (downcase name) '("student" "name" "student name" "full name")))
+                nil)
+               ((not (string-empty-p name))
+                (push name names)))
+              (setq first-row nil))))))
+    (nreverse names)))
+
+(defun grading-add-roster (file)
+  "Import student names from FILE into the current assignment, skipping duplicates.
+FILE may be a plain-text list (one name per line) or a `.csv' file whose
+first column holds student names."
+  (interactive "fRoster file: ")
+  (let* ((names (grading--read-roster-names file))
+         (rubric (grading--rubric))
+         (level grading-student-level)
+         (parent-level (1- level))
+         (seen (make-hash-table :test #'equal))
+         (added 0)
+         (skipped 0)
+         parent-pos)
+    (when (<= parent-level 0)
+      (save-excursion
+        (save-restriction
+          (widen)
+          (org-map-entries
+           (lambda ()
+             (when (= (org-current-level) level)
+               (puthash (org-get-heading t t t t) t seen)))))))
+    (when (> parent-level 0)
+      (save-excursion
+        (unless (and (org-current-level)
+                     (>= (org-current-level) parent-level))
+          (user-error "Point is not inside a level-%d assignment heading" parent-level))
+        (while (and (> (org-current-level) parent-level)
+                    (org-up-heading-safe)))
+        (unless (= (org-current-level) parent-level)
+          (user-error "No enclosing level-%d assignment heading found" parent-level))
+        (setq parent-pos (point))
+        (org-map-entries
+         (lambda ()
+           (when (= (org-current-level) level)
+             (puthash (org-get-heading t t t t) t seen)))
+         nil 'tree)))
+    (dolist (name names)
+      (if (gethash name seen)
+          (cl-incf skipped)
+        (let ((entry (concat (format "%s %s\n" (make-string level ?*) name)
+                             (mapconcat (lambda (q)
+                                          (grading--question-string (car q) (cdr q) (1+ level)))
+                                        rubric ""))))
+          (if (<= parent-level 0)
+              (progn
+                (goto-char (point-max))
+                (unless (bolp) (insert "\n"))
+                (insert entry))
+            (goto-char parent-pos)
+            (grading--insert-at-subtree-end entry))
+          (puthash name t seen)
+          (cl-incf added))))
+    (grading--maybe-refresh-overlays)
+    (message "Roster import: %d added, %d skipped" added skipped)))
+;; END_GEMINI
 
 ;; BEGIN_GEMINI
 (defun grading--slugify (text)
@@ -335,21 +561,113 @@ continue to require a non-blank `:SCORE:'."
     (nreverse records)))
 ;; END_GEMINI
 
+;; BEGIN_GEMINI
+(defcustom grading-proficiency-threshold 75
+  "Percentage threshold for counting a student as proficient on an outcome."
+  :type 'number
+  :group 'grading)
+
+(defun grading--mean (nums)
+  "Return the arithmetic mean of NUMS as a float, or nil if NUMS is empty."
+  (when nums
+    (/ (float (apply #'+ nums)) (length nums))))
+
+(defun grading--quantile (sorted-nums p)
+  "Return quantile P (in [0, 1]) of SORTED-NUMS using linear interpolation."
+  (let ((n (length sorted-nums)))
+    (cond
+     ((= n 0) nil)
+     ((= n 1) (float (car sorted-nums)))
+     (t
+      (let* ((idx (* (float p) (1- n)))
+             (lo (floor idx))
+             (hi (ceiling idx))
+             (frac (- idx lo)))
+        (+ (* (- 1.0 frac) (nth lo sorted-nums))
+           (* frac (nth hi sorted-nums))))))))
+
+(defun grading--median (nums)
+  "Return the median of NUMS as a float, or nil if NUMS is empty."
+  (when nums
+    (grading--quantile (sort (copy-sequence nums) #'<) 0.5)))
+
+(defun grading--sd (nums)
+  "Return the sample standard deviation of NUMS, or nil if fewer than 2 items."
+  (let ((n (length nums)))
+    (when (>= n 2)
+      (let* ((m (grading--mean nums))
+             (ss (cl-loop for x in nums sum (expt (- (float x) m) 2))))
+        (sqrt (/ ss (1- n)))))))
+
+(defun grading--fmt1 (x)
+  "Format number X to one decimal place, or \"\" when X is nil."
+  (if x (format "%.1f" x) ""))
+
+(defun grading--all-student-data ()
+  "Return a list of student data plists for every student in the buffer.
+Headings at `grading-student-level' without any rubric criteria are skipped."
+  (let (markers students)
+    (save-excursion
+      (save-restriction
+        (widen)
+        (org-map-entries
+         (lambda ()
+           (when (= (org-current-level) grading-student-level)
+             (push (point-marker) markers))))
+        (dolist (m (nreverse markers))
+          (goto-char m)
+          (let ((data (grading--student-data)))
+            (when (cl-some #'cdr (plist-get data :questions))
+              (push data students))))))
+    (nreverse students)))
+
 (defun grading-outcome-summary ()
-  "Class-wide totals per outcome, as rows suitable for an Org table."
-  (let ((totals (make-hash-table :test #'equal))
+  "Class-wide student-level proficiency summary per outcome as Org table rows.
+Computes each student's percentage on each outcome first, then reports
+N, Mean %, Median %, and the percentage (and count) of students meeting
+`grading-proficiency-threshold'.  Includes a Description column when
+`grading-outcome-descriptions' is non-nil."
+  (let ((by-student (make-hash-table :test #'equal))
+        (los-set (make-hash-table :test #'equal))
         rows)
     (dolist (r (grading--records))
-      (pcase-let ((`(,_ ,lo ,score ,mx) r))
-        (let ((cell (gethash lo totals (list 0 0))))
-          (puthash lo (list (+ (car cell) score) (+ (cadr cell) mx)) totals))))
-    (maphash (lambda (lo cell)
-               (push (list lo (car cell) (cadr cell)
-                           (grading--pct (car cell) (cadr cell)))
-                     rows))
-             totals)
-    (append '(("Outcome" "Score" "Max" "%") hline)
-            (sort rows (lambda (a b) (string-version-lessp (car a) (car b)))))))
+      (pcase-let ((`(,student ,lo ,score ,mx) r))
+        (when student
+          (puthash lo t los-set)
+          (let* ((key (cons student lo))
+                 (cell (gethash key by-student (list 0 0))))
+            (puthash key (list (+ (car cell) score) (+ (cadr cell) mx)) by-student)))))
+    (let (los)
+      (maphash (lambda (lo _v) (push lo los)) los-set)
+      (setq los (sort los #'string-version-lessp))
+      (dolist (lo los)
+        (let (pcts)
+          (maphash (lambda (key cell)
+                     (when (and (equal (cdr key) lo) (> (cadr cell) 0))
+                       (push (* 100.0 (/ (float (car cell)) (cadr cell))) pcts)))
+                   by-student)
+          (let* ((n (length pcts))
+                 (prof (cl-count-if (lambda (p) (>= p grading-proficiency-threshold)) pcts))
+                 (prof-str (if (> n 0)
+                               (format "%s%% (%d/%d)"
+                                       (grading--fmt1 (* 100.0 (/ (float prof) n)))
+                                       prof n)
+                             ""))
+                 (base (list lo n
+                             (grading--fmt1 (grading--mean pcts))
+                             (grading--fmt1 (grading--median pcts))
+                             prof-str)))
+            (push (if grading-outcome-descriptions
+                      (cons lo (cons (or (cdr (assoc lo grading-outcome-descriptions)) "")
+                                     (cdr base)))
+                    base)
+                  rows)))))
+    (let ((prof-hdr (format "Proficient (>=%s%%)" (grading--num grading-proficiency-threshold))))
+      (append (list (if grading-outcome-descriptions
+                        (list "Outcome" "Description" "N" "Mean %" "Median %" prof-hdr)
+                      (list "Outcome" "N" "Mean %" "Median %" prof-hdr))
+                    'hline)
+              (nreverse rows)))))
 
 (defun grading-outcome-by-student ()
   "Percentage per student (rows) per outcome (columns)."
@@ -372,12 +690,236 @@ continue to require a non-blank `:SCORE:'."
                los)))
       students))))
 
+(defun grading-item-analysis ()
+  "Return per-criterion item analysis as rows suitable for an Org table.
+For each criterion across all graded instances of its question, reports
+Question, Criterion, LO, Max, N, Mean, Median, % Full, and % Zero.
+Zero-max criteria leave % Full and % Zero blank."
+  (let ((students (grading--all-student-data))
+        (meta (make-hash-table :test #'equal))
+        (scores-map (make-hash-table :test #'equal))
+        order)
+    (dolist (data students)
+      (dolist (q (plist-get data :questions))
+        (let* ((qname (car q))
+               (crits (cdr q))
+               (q-graded (grading--question-graded-p crits)))
+          (dolist (c crits)
+            (let ((key (cons qname (or (plist-get c :id) (plist-get c :title)))))
+              (unless (gethash key meta)
+                (push key order)
+                (puthash key
+                         (list :qname qname
+                               :title (plist-get c :title)
+                               :los (cl-remove-if-not
+                                     (lambda (tag) (string-match-p grading-outcome-regexp tag))
+                                     (plist-get c :tags))
+                               :max (or (plist-get c :max) 0))
+                         meta))
+              (when q-graded
+                (push (or (plist-get c :score) 0) (gethash key scores-map))))))))
+    (append
+     '(("Question" "Criterion" "LO" "Max" "N" "Mean" "Median" "% Full" "% Zero") hline)
+     (mapcar
+      (lambda (key)
+        (let* ((m (gethash key meta))
+               (mx (plist-get m :max))
+               (sc (gethash key scores-map))
+               (n (length sc))
+               (full (when (and (> n 0) (> mx 0))
+                       (grading--pct (cl-count-if (lambda (x) (>= x mx)) sc) n)))
+               (zero (when (and (> n 0) (> mx 0))
+                       (grading--pct (cl-count-if (lambda (x) (<= x 0)) sc) n))))
+          (list (plist-get m :qname)
+                (plist-get m :title)
+                (string-join (sort (copy-sequence (plist-get m :los)) #'string-version-lessp) ",")
+                (grading--num mx)
+                n
+                (grading--fmt1 (grading--mean sc))
+                (grading--fmt1 (grading--median sc))
+                (or full "")
+                (or zero ""))))
+      (nreverse order)))))
+
+(defun grading--column-stat-row (label cols fn)
+  "Build a summary table row starting with LABEL by applying FN to each list in COLS."
+  (cons label (mapcar (lambda (vals) (grading--fmt1 (funcall fn vals))) cols)))
+
+(defun grading-student-summary ()
+  "Return per-student scores by question, totals, and class statistics."
+  (let* ((students (grading--all-student-data))
+         (q-set (make-hash-table :test #'equal))
+         qnames)
+    (dolist (data students)
+      (dolist (q (plist-get data :questions))
+        (unless (gethash (car q) q-set)
+          (puthash (car q) t q-set)
+          (push (car q) qnames))))
+    (setq qnames (nreverse qnames))
+    (let* ((q-cols (make-list (length qnames) nil))
+           totals pcts student-rows)
+      (dolist (data students)
+        (let* ((all (grading--criteria-of data))
+               (any-graded (grading--question-graded-p all))
+               (exam-max (grading--sum all :max))
+               (exam-tot (grading--sum all :score))
+               (q-cells
+                (cl-loop for qname in qnames
+                         for i from 0
+                         for q = (assoc qname (plist-get data :questions))
+                         for crits = (cdr q)
+                         collect (if (and crits (grading--question-graded-p crits))
+                                     (let ((qt (grading--sum crits :score)))
+                                       (push qt (nth i q-cols))
+                                       (grading--num qt))
+                                   ""))))
+          (when any-graded
+            (push exam-tot totals)
+            (when (> exam-max 0)
+              (push (* 100.0 (/ (float exam-tot) exam-max)) pcts)))
+          (push (append (list (plist-get data :name))
+                        q-cells
+                        (list (if any-graded (grading--num exam-tot) "")
+                              (grading--num exam-max)
+                              (if (and any-graded (> exam-max 0))
+                                  (grading--pct exam-tot exam-max)
+                                "")))
+                student-rows)))
+      (let* ((stat-cols (append (mapcar #'nreverse q-cols)
+                                (list (nreverse totals) nil (nreverse pcts))))
+             (stat-rows
+              (list
+               (grading--column-stat-row "Mean" stat-cols #'grading--mean)
+               (grading--column-stat-row "Median" stat-cols #'grading--median)
+               (grading--column-stat-row "SD" stat-cols #'grading--sd)
+               (grading--column-stat-row "Min" stat-cols (lambda (xs) (when xs (apply #'min xs))))
+               (grading--column-stat-row "Q1" stat-cols (lambda (xs) (when xs (grading--quantile (sort (copy-sequence xs) #'<) 0.25))))
+               (grading--column-stat-row "Q3" stat-cols (lambda (xs) (when xs (grading--quantile (sort (copy-sequence xs) #'<) 0.75))))
+               (grading--column-stat-row "Max" stat-cols (lambda (xs) (when xs (apply #'max xs)))))))
+        (append
+         (list (append '("Student") qnames '("Total" "Max" "%")) 'hline)
+         (nreverse student-rows)
+         (cons 'hline stat-rows))))))
+
+(defun grading--insert-table (rows)
+  "Insert ROWS as an aligned Org table at point."
+  (insert (orgtbl-to-orgtbl rows nil) "\n")
+  (forward-line -1)
+  (org-table-align))
+
 (defun grading-insert-outcome-summary ()
   "Insert the class-wide outcome summary as an Org table at point."
   (interactive)
-  (insert (orgtbl-to-orgtbl (grading-outcome-summary) nil) "\n")
-  (forward-line -1)
-  (org-table-align))
+  (grading--insert-table (grading-outcome-summary)))
+
+(defun org-dblock-write:grading-outcomes (_params)
+  "Dynamic block writer for `grading-outcome-summary'."
+  (grading--insert-table (grading-outcome-summary)))
+
+(defun org-dblock-write:grading-outcomes-by-student (_params)
+  "Dynamic block writer for `grading-outcome-by-student'."
+  (grading--insert-table (grading-outcome-by-student)))
+
+(defun org-dblock-write:grading-summary (_params)
+  "Dynamic block writer for `grading-student-summary'."
+  (grading--insert-table (grading-student-summary)))
+
+(defun org-dblock-write:grading-items (_params)
+  "Dynamic block writer for `grading-item-analysis'."
+  (grading--insert-table (grading-item-analysis)))
+
+(defun grading-insert-report-blocks ()
+  "Insert refreshable Org dynamic blocks for all grading assessment tables."
+  (interactive)
+  (let ((lvl (make-string grading-student-level ?*)))
+    (insert (format "%s Assessment Summary\n\n" lvl)
+            "#+BEGIN: grading-outcomes\n#+END:\n\n"
+            "#+BEGIN: grading-summary\n#+END:\n\n"
+            "#+BEGIN: grading-items\n#+END:\n\n"
+            "#+BEGIN: grading-outcomes-by-student\n#+END:\n"))
+  (org-update-all-dblocks))
+
+(defun grading--csv-escape (val)
+  "Format VAL as a properly escaped CSV field."
+  (let ((s (format "%s" (or val ""))))
+    (if (string-match-p "[,\"\r\n]" s)
+        (concat "\"" (replace-regexp-in-string "\"" "\"\"" s) "\"")
+      s)))
+
+(defun grading-export-csv (file)
+  "Export student totals, per-question scores, and LO percentages to CSV FILE."
+  (interactive
+   (let* ((base (if (buffer-file-name)
+                    (file-name-sans-extension (file-name-nondirectory (buffer-file-name)))
+                  "gradebook"))
+          (default (concat base "-scores.csv")))
+     (list (read-file-name "Export CSV to: " nil nil nil default))))
+  (let* ((students (grading--all-student-data))
+         (q-set (make-hash-table :test #'equal))
+         (lo-set (make-hash-table :test #'equal))
+         qnames los)
+    (dolist (data students)
+      (dolist (q (plist-get data :questions))
+        (unless (gethash (car q) q-set)
+          (puthash (car q) t q-set)
+          (push (car q) qnames))
+        (dolist (c (cdr q))
+          (dolist (tag (plist-get c :tags))
+            (when (and (string-match-p grading-outcome-regexp tag)
+                       (not (gethash tag lo-set)))
+              (puthash tag t lo-set)
+              (push tag los))))))
+    (setq qnames (nreverse qnames))
+    (setq los (sort los #'string-version-lessp))
+    (with-temp-file file
+      (insert (mapconcat #'grading--csv-escape
+                         (append '("Student" "Total" "Max" "%")
+                                 qnames
+                                 (mapcar (lambda (lo) (concat lo " %")) los))
+                         ",")
+              "\n")
+      (dolist (data students)
+        (let* ((all (grading--criteria-of data))
+               (any-graded (grading--question-graded-p all))
+               (exam-tot (grading--sum all :score))
+               (exam-max (grading--sum all :max))
+               (lo-totals (make-hash-table :test #'equal)))
+          (dolist (q (plist-get data :questions))
+            (let ((crits (cdr q)))
+              (when (grading--question-graded-p crits)
+                (dolist (c crits)
+                  (let ((sc (or (plist-get c :score) 0))
+                        (mx (or (plist-get c :max) 0)))
+                    (dolist (tag (plist-get c :tags))
+                      (when (string-match-p grading-outcome-regexp tag)
+                        (let ((cell (gethash tag lo-totals (list 0 0))))
+                          (puthash tag (list (+ (car cell) sc) (+ (cadr cell) mx)) lo-totals)))))))))
+          (insert (mapconcat
+                   #'grading--csv-escape
+                   (append
+                    (list (plist-get data :name)
+                          (if any-graded (grading--num exam-tot) "")
+                          (grading--num exam-max)
+                          (if (and any-graded (> exam-max 0))
+                              (grading--pct exam-tot exam-max)
+                            ""))
+                    (mapcar (lambda (qname)
+                              (let ((crits (cdr (assoc qname (plist-get data :questions)))))
+                                (if (and crits (grading--question-graded-p crits))
+                                    (grading--num (grading--sum crits :score))
+                                  "")))
+                            qnames)
+                    (mapcar (lambda (lo)
+                              (if-let* ((cell (gethash lo lo-totals))
+                                        ((> (cadr cell) 0)))
+                                  (grading--pct (car cell) (cadr cell))
+                                ""))
+                            los))
+                   ",")
+                  "\n"))))
+    (message "Wrote %s (%d students)" file (length students))
+    file))
+;; END_GEMINI
 
 (defun grading-add-student-from-template (name)
   "Add a heading for NAME, with the questions in `grading-questions', below point.
@@ -461,9 +1003,11 @@ where each criterion is a plist with :title :score :max :tags :comment."
           ((= (org-current-level) qlevel)
            (push (list (org-get-heading t t t t)) questions))
           ((and questions (org-entry-get nil "RUBRIC_ID"))
-           (let ((score (org-entry-get nil "SCORE"))
+           (let ((id (org-entry-get nil "RUBRIC_ID"))
+                 (score (org-entry-get nil "SCORE"))
                  (mx (org-entry-get nil "MAX")))
-             (push (list :title (org-get-heading t t t t)
+             (push (list :id id
+                         :title (org-get-heading t t t t)
                          :score (and score (not (string-blank-p score))
                                      (string-to-number score))
                          :max (string-to-number (or mx "0"))
@@ -609,13 +1153,31 @@ Unscored criteria contribute 0 to SCORE and still contribute their
       (insert (grading--feedback-org data title)))
     file))
 
+;; BEGIN_GEMINI
+(defcustom grading-cleanup-export-files t
+  "When non-nil, delete intermediate .org/.tex/.aux/.log/.out files after PDF export."
+  :type 'boolean
+  :group 'grading)
+
 (defun grading--export-feedback-file (file)
-  "Export the Org FILE to PDF with ox-latex and return the PDF's path."
-  (let ((buf (find-file-noselect file)))
+  "Export the Org FILE to PDF with ox-latex and return the PDF's path.
+When `grading-cleanup-export-files' is non-nil and the PDF is produced
+successfully, remove intermediate `.org', `.tex', `.aux', `.log', and
+`.out' files so the feedback directory holds only PDFs."
+  (let ((buf (find-file-noselect file))
+        pdf)
     (unwind-protect
         (with-current-buffer buf
-          (org-latex-export-to-pdf))
-      (kill-buffer buf))))
+          (setq pdf (org-latex-export-to-pdf)))
+      (kill-buffer buf))
+    (when (and grading-cleanup-export-files pdf (file-exists-p pdf))
+      (let ((base (file-name-sans-extension file)))
+        (dolist (path (cons file (mapcar (lambda (ext) (concat base ext))
+                                         '(".tex" ".aux" ".log" ".out"))))
+          (when (file-exists-p path)
+            (delete-file path)))))
+    pdf))
+;; END_GEMINI
 
 ;;;###autoload
 (defun grading-export-student ()
@@ -664,12 +1226,16 @@ before writing any files if two students map to the same filename slug."
                               slug prev name))
                 (puthash slug name seen-slugs)
                 (push data students)))))))
-    (dolist (data (nreverse students))
-      (when (> (grading--ungraded-questions data) 0)
-        (cl-incf incomplete))
-      (grading--export-feedback-file
-       (grading--write-feedback data title))
-      (cl-incf done))
+    (let* ((ordered (nreverse students))
+           (total (length ordered)))
+      (dolist (data ordered)
+        (message "Exporting feedback (%d/%d): %s..."
+                 (1+ done) total (plist-get data :name))
+        (when (> (grading--ungraded-questions data) 0)
+          (cl-incf incomplete))
+        (grading--export-feedback-file
+         (grading--write-feedback data title))
+        (cl-incf done)))
     (message "Exported feedback for %d students%s" done
              (if (> incomplete 0)
                  (format " (%d with ungraded questions)" incomplete)
@@ -1096,9 +1662,9 @@ When PREFIX is non-nil, prepend it to the echo message."
     (grading-next-criterion)))
 
 (defun grading-open-rubric ()
-  "Open `grading-rubric-file' in another window."
+  "Open the active master rubric file in another window."
   (interactive)
-  (find-file-other-window (expand-file-name grading-rubric-file)))
+  (find-file-other-window (grading--rubric-file)))
 
 ;;;; Comments & reusable comment bank
 
@@ -1139,7 +1705,7 @@ Includes any non-empty body under the matching criterion in
                (unless (string-empty-p body)
                  (puthash body (1+ (gethash body counts 0)) counts)))))
          nil)))
-    (let ((rubric-file (expand-file-name grading-rubric-file)))
+    (let ((rubric-file (grading--rubric-file)))
       (when (file-exists-p rubric-file)
         (grading--call-in-org-file
          rubric-file
@@ -1240,8 +1806,12 @@ canned comment body from `grading-rubric-file') via `completing-read'."
     ("d" "Toggle advance dir" grading-toggle-advance-direction :transient t)
     ("o" "Refresh overlays" grading-refresh-overlays :transient t)
     ("S" "Sync rubric" grading-sync-rubric :transient t)
+    ("+" "Add rubric item" grading-add-rubric-item :transient t)
     ("R" "Open rubric" grading-open-rubric)
     ("a" "Add student" grading-add-student)
+    ("A" "Import roster" grading-add-roster)
+    ("B" "Report blocks" grading-insert-report-blocks)
+    ("C" "Export CSV" grading-export-csv)
     ("e" "Export student" grading-export-student)
     ("E" "Export all" grading-export-all-students)
     ("q" "Done" transient-quit-one)
@@ -1254,7 +1824,10 @@ canned comment body from `grading-rubric-file') via `completing-read'."
                    ("G" . ,#'grading-menu)
                    ("g" . ,#'grading-menu)
                    ("a" . ,#'grading-add-student)
+                   ("A" . ,#'grading-add-roster)
+                   ("B" . ,#'grading-insert-report-blocks)
                    ("c" . ,#'grading-insert-comment)
+                   ("C" . ,#'grading-export-csv)
                    ("e" . ,#'grading-export-student)
                    ("E" . ,#'grading-export-all-students)
                    ("f" . ,#'grading-full-credit)
@@ -1267,6 +1840,7 @@ canned comment body from `grading-rubric-file') via `completing-read'."
                    ("R" . ,#'grading-open-rubric)
                    ("s" . ,#'grading-set-score)
                    ("S" . ,#'grading-sync-rubric)
+                   ("+" . ,#'grading-add-rubric-item)
                    ("u" . ,#'grading-next-ungraded)
                    ("x" . ,#'grading-clear-score)
                    ("z" . ,#'grading-zero-credit)))
