@@ -29,15 +29,16 @@ Files: `lisp/init-latex.el`, `auctex-styles/zref-clever.el`, `lisp/init-docs.el`
 
 ## 2. Teaching, Course Tracking & Grading
 
-Files: `lisp/init-org.el`, `lisp/init-grading.el`
+Files: `lisp/init-courses.el`, `lisp/init-org.el`, `lisp/init-grading.el`
 
-### Course Management (`lisp/init-org.el`)
+### Course Management (`lisp/init-courses.el`)
 
-- Course files live under `my/courses-directory` (`defcustom`, default `org/roam/courses` inside `my/cloud-storage`) and are added to `org-agenda-files` when the directory exists.
-- `my/new-course` creates `<code-semester>.org` with top-level properties (`:CODE:`, `:SEMESTER:`, `:STATUS: active`, `:NOTES_DIR:`, plus an Org-roam `:ID:` when inside `org-roam-directory` via `file-in-directory-p`), `#+category: <CODE>`, `#+filetags: :course:teaching:`, and `Announcements`, `Deadlines`, `Class log`, `Follow-ups`, and `Revisions` headings.
-- `my/course-open` opens any course file via `completing-read`, defaulting to the current course buffer or `my/course-last`.
-- Lecture capture templates under `C-c c l` (`a` `TODO`/`SCHEDULED` Announcement with `:VIA:`, `d` Deadline, `l` Class log, `f` single-root Follow-ups, `r` `:revise:` Revision targeting top-level `* Revisions` via `my/course--goto-revisions`) prompt once per capture via `my/course-file`, scoped cleanly by `my/course--with-capture-cache` so `C-g` aborts never leak state. `my/course-capture-notes-link` populates `:LECTURE_NOTES:` / `:SOURCE:` only when capturing from external lecture notes (inside `:NOTES_DIR:` when set, or matching `my/course-notes-file-regexp`).
-- `C-c a C` displays a 14-day agenda of course deadlines (safely guarded by `my/course-files`).
+- Course files live under `course-directory` (`defcustom` in group `courses`, default `org/roam/courses` inside `my/cloud-storage`, with backward-compatibility alias `my/courses-directory`). `course-sync-agenda-files` keeps `org-agenda-files` populated with only **active** course files (`course-active-files`), excluding files inside `course-archive-subdirectory` (`"archive"`) and any course marked `:STATUS: archived`.
+- `course-new` creates `<code-semester>.org` with top-level properties (`:CODE:`, `:SEMESTER:`, `:STATUS: active`, `:NOTES_DIR:`, plus an Org-roam `:ID:` when inside `org-roam-directory` via `file-in-directory-p`), `#+category: <CODE>`, `#+filetags: :course:teaching:`, and `Announcements`, `Deadlines`, `Class log`, `Follow-ups`, and `Revisions` headings, then refreshes `org-agenda-files`.
+- `course-open` opens an active course file via `completing-read`, defaulting to the current course buffer or `course--last` (with prefix argument `C-u`, also includes archived courses via `course-files`).
+- `course-archive` marks a completed course `:STATUS: archived`, moves it into `course-archive-subdirectory` (unless invoked with prefix argument `C-u` or `course-archive-subdirectory` is `nil`, in which case it archives in place), updates any visiting buffer cleanly, and refreshes `org-agenda-files` and the Org-roam database.
+- Lecture capture templates under `C-c c l` (`a` `TODO`/`SCHEDULED` Announcement with `:VIA:`, `d` Deadline, `l` Class log, `f` single-root Follow-ups, `r` `:revise:` Revision targeting top-level `* Revisions` via `course--goto-revisions`) are registered idempotently from `course-capture-templates`. They prompt once per capture from active courses via `course-file`, scoped cleanly by `course--with-capture-cache` so `C-g` aborts never leak state. `course-capture-notes-link` populates `:LECTURE_NOTES:` / `:SOURCE:` only when capturing from external lecture notes (inside `:NOTES_DIR:` when set, or matching `course-notes-file-regexp`).
+- `C-c a C` displays a 14-day agenda of active course deadlines (`course-active-files`).
 - **Follow-ups vs. Revisions workflow**:
   - **Follow-ups (`C-c c l f`)** are classroom-facing reflections (student misconceptions, questions to revisit at the start of next class, rough thoughts right after lecture).
   - **Revisions (`C-c c l r`)** are actionable `TODO` edits to external lecture notes, slides, assignments, exams, or pacing, filed under top-level `* Revisions` with `:SOURCE:` auto-linking back to the originating `.tex`/PDF file (set `:NOTES_DIR:` in each course file's top property drawer—e.g., relative to `my/cloud-storage`—so links stay scoped to that course's notes).
@@ -45,7 +46,7 @@ Files: `lisp/init-org.el`, `lisp/init-grading.el`
     - `:revise:now:` — Fixes for the **current semester** (typos in posted notes, homework errors, missing examples before next class). Promote to `NEXT` (`C-c C-t N`) to surface under **Teaching** in `C-c a d`; follow `:SOURCE:` with `C-c C-o` to edit and mark `DONE`.
     - `:revise:next:` — Structural or pacing improvements deferred to the **next offering** (topic reordering, new warm-up worksheets, exam/rubric redesigns). Stays out of daily views until course prep.
   - **Review queries**:
-    - *Before class*: `M-x my/course-open` → review pending `TODO` items in `* Announcements` and the latest `Questions/misconceptions` under `* Follow-ups`.
+    - *Before class*: `M-x course-open` → review pending `TODO` items in `* Announcements` and the latest `Questions/misconceptions` under `* Follow-ups`.
     - *Weekly batch fixes (all courses)*: `C-c a M` with `revise+now` (TODO-only agenda match).
     - *Single-course debrief / pre-semester prep*: Inside a course file, `C-c / m` with `revise+next` (queued improvements for the next offering) or `revise` (includes un-triaged `Revisions` subheadings inside `* Follow-ups`); across all courses, `C-c a M` with `revise+next`.
 

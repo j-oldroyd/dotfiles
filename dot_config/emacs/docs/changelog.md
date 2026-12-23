@@ -6,6 +6,14 @@ Chronological log of notable changes made to this Emacs configuration—what cha
 
 ## 2026-12-23
 
+### Extract Course Planning Module & Course Archiving (`lisp/init-courses.el`, `lisp/init-org.el`, `post-init.el`)
+- **Dedicated `init-courses` module**: Moved all course-tracking code, `C-c c l` capture templates, and `C-c a C` course deadlines agenda out of `lisp/init-org.el` into `lisp/init-courses.el` (`defgroup 'courses`, `course-`/`course--` namespace), keeping `init-org.el` focused on general Org/GTD plumbing and preserving isolation from `init-grading.el`. Wired `(require 'init-courses)` in `post-init.el` after `init-notes` and before `init-grading`.
+- **Backward-compatibility aliases**: Added obsolete aliases for `my/courses-directory` → `course-directory` (preserving any pre-existing `custom.el` value), `my/course-notes-file-regexp`, `my/course-files`, `my/new-course`, `my/course-file`, `my/course-open`, `my/course-capture-notes-link`, and `my/course--goto-revisions`.
+- **Active vs. archived lifecycle**:
+  - Added `course-archive-subdirectory` (`"archive"`), `course-files` (optional `include-archived`), `course-active-files`, `course-archived-files`, and `course-sync-agenda-files` so only active course files are registered in `org-agenda-files`, offered in capture prompts, and scanned by `C-c a C` (excluding both `archive/` and files marked `:STATUS: archived`, while treating legacy files without `:STATUS:` as active).
+  - Added `course-archive` to mark a course `:STATUS: archived`, move it into `course-archive-subdirectory` (or archive in place with `C-u` / `nil` subdirectory), update any visiting buffer cleanly, and refresh `org-agenda-files` and Org-roam DB entries.
+  - Updated `course-open` to accept a `C-u` prefix argument to also browse archived courses.
+
 ### Course Capture & Tracking Quick Fixes (`lisp/init-org.el`, `lisp/init-notes.el`)
 - **Leak-free course selection & guards (`lisp/init-org.el`)**:
   - Converted `my/courses-directory` to a `defcustom` (`:group 'my-config`), guarded `org-agenda-files` registration and `C-c a C` via `my/course-files`, and switched `my/new-course` to `file-in-directory-p` for safe Org-roam directory detection.

@@ -1429,6 +1429,9 @@ folds, zero or a negative number opens all folds."
 ;; Note-taking
 (require 'init-notes)
 
+;; Course planning and lifecycle
+(require 'init-courses)
+
 ;; Email
 ;; Variables to configure:
 ;;

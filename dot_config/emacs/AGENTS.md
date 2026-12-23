@@ -24,7 +24,7 @@ Core stack:
    - Declare personal configuration variables via `defcustom` in `lisp/init-custom.el` (`:group 'my-config`).
    - Actual values live in untracked `custom.el`. Settings that depend on those values belong in `my/apply-custom-values`.
    - Credentials belong in `~/.authinfo.gpg`.
-5. **Enforce FERPA & student data isolation**: In grading, advising, and course code (`lisp/init-grading.el`, `lisp/init-org.el`, `lisp/init-notes.el`), never leak one student's scores, feedback, or PII into another student's report, tracked repository files, or shared buffers/logs. Per-student exports must read exclusively from that student's subtree.
+5. **Enforce FERPA & student data isolation**: In grading, advising, and course code (`lisp/init-grading.el`, `lisp/init-courses.el`, `lisp/init-org.el`, `lisp/init-notes.el`), never leak one student's scores, feedback, or PII into another student's report, tracked repository files, or shared buffers/logs. Per-student exports must read exclusively from that student's subtree.
 6. **Preserve macOS (`darwin`) and Linux/WSL (`gnu/linux`) compatibility**: Guard OS-specific tools, paths, and packages (`ghostel`, `/opt/homebrew/bin/gs`, `msmtp`, `gls`, Syncthing/Google Drive paths) with `(eq system-type 'darwin)` / `(eq system-type 'gnu/linux)` or `executable-find`.
 7. **Account for chezmoi deployment**: Edits here only take effect in `~/.config/emacs/` after `chezmoi apply`. When adding new non-Emacs repository files, remind the user if they should be excluded from deployment via `~/.local/share/chezmoi/.chezmoiignore` (using target paths such as `.config/emacs/AGENTS.md` and `.config/emacs/docs/**`).
 
@@ -37,6 +37,7 @@ Core stack:
 - **Prefer Emacs core & existing packages**: Before adding a new package or altering Meow/Emacs keybindings, check whether Emacs built-ins or an already-configured package can accomplish the task. Only propose trade-offs when the task can be solved with existing packages or Emacs core modules, or when changing established keybindings—confirm before introducing a new dependency or overriding bindings.
 - **Verify edits with `emacs --batch`**: Before finishing any `.el` change, run syntax/balanced-parenthesis checks (and pure-Elisp smoke tests where feasible) via `emacs --batch`, without leaving stray `.elc` files in the repo. See [elisp-conventions.md](docs/elisp-conventions.md) for the exact commands.
 - **Log substantial changes in `docs/changelog.md`**: After meaningful feature, workflow, or keybinding changes, append a concise dated entry to [docs/changelog.md](docs/changelog.md) and keep [docs/workflows.md](docs/workflows.md) and [docs/architecture.md](docs/architecture.md) in sync.
+- **Author clean, attributed Git commits**: After verification passes and documentation is updated, commit task changes using a concise, descriptive message ending with an `Assisted-by: <Agent> (<Model>)` trailer (e.g., `Assisted-by: Antigravity (Gemini)`). Stage only the specific files touched for the current task (never `git add -A`, since `.git` lives in the parent chezmoi repository), and never push unless explicitly asked.
 
 ---
 

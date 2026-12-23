@@ -42,7 +42,7 @@ Order is strict when loading `lisp/init-custom.el`:
 
 `post-init.el` requires modules in this exact sequence:
 
-`init-custom` → `init-meow` → `init-term` → `init-window` → `init-org` → `init-notes` → `init-mail` → `init-docs` → `init-latex` → `init-lean` → `init-grading`
+`init-custom` → `init-meow` → `init-term` → `init-window` → `init-org` → `init-notes` → `init-courses` → `init-mail` → `init-docs` → `init-latex` → `init-lean` → `init-grading`
 
 ---
 
@@ -54,8 +54,9 @@ Order is strict when loading `lisp/init-custom.el`:
 | `lisp/init-meow.el` | Modal editing, custom leader map, window map, mode state defaults | `meow`, `meow-tree-sitter`, `my/meow-leader-map`, `my/window-map` |
 | `lisp/init-term.el` | Terminal emulation (macOS only) | `ghostel`, `consult-ghostel`, `my/ghostel-send-C-k-and-kill` |
 | `lisp/init-window.el` | Home-row window jumping and deletion | `ace-window` |
-| `lisp/init-org.el` | Org core, GTD, agenda dashboards, course tracking, Org math/Babel | `org`, `org-modern`, `org-latex-preview`, `org-transclusion`, `org-gtd`, `org-edna`, `org-super-agenda`, `ob-sagemath`, `my/new-course`, `my/course-file`, `my/course-open`, `my/course-capture-notes-link`, `my/quail-skip-in-org-math` |
+| `lisp/init-org.el` | Org core, GTD, agenda dashboards, Org math/Babel | `org`, `org-modern`, `org-latex-preview`, `org-transclusion`, `org-gtd`, `org-edna`, `org-super-agenda`, `ob-sagemath`, `my/quail-skip-in-org-math` |
 | `lisp/init-notes.el` | Zettelkasten notes, dailies, bibliography, document notes | `org-roam`, `org-roam-ui`, `org-noter`, `djvu`, `bib-mode`, `citar`, `citar-org-roam`, `citar-embark`, `oc-csl`, `my/meeting-person-link`, `my/org-roam-update-metadata` |
+| `lisp/init-courses.el` | Per-semester course planning, active/archived lifecycle, lecture capture, course agendas | `courses` group, `course-directory`, `course-archive-subdirectory`, `course-files`, `course-active-files`, `course-archived-files`, `course-sync-agenda-files`, `course-new`, `course-open`, `course-archive`, `course-file`, `course-capture-notes-link` |
 | `lisp/init-mail.el` | Multi-account email, Org-authored HTML email, `format=flowed` | `mu4e`, `nano-mu4e`, `smtpmail`, `org-msg`, `messages-are-flowing`, `my/org-export-format-timestamps` |
 | `lisp/init-docs.el` | PDF and EPUB viewing | `pdf-tools` (`pdf-view-roll-minor-mode`), `pdf-meta-edit`, `nov`, `bugfix-display-line-numbers--turn-on` |
 | `lisp/init-latex.el` | Mathematical LaTeX authoring, snippets, SyncTeX, SageTeX | `auctex`, `reftex`, `cdlatex`, `yasnippet`, `latexdiff`, `sage-shell-mode`, `my/TeX-error-delete-window` |
