@@ -68,9 +68,7 @@
   :custom
   (org-src-fontify-natively t)
   (org-adapt-indentation t)
-  (org-todo-keywords
-   '((sequence "TODO(t)" "NEXT(n)"
-               "|" "CANCELED(c)" "DONE(d)" "WAITING(w)")))
+  ;; Note: `org-todo-keywords' is configured by `org-gtd' below.
   (org-todo-keyword-faces
    '(("TODO" . org-todo)
      ("NEXT" . (:foreground "#D35400" :weight bold))
@@ -90,19 +88,25 @@
       "* TODO %^{Note title}\nContext: %a\n%?" :empty-lines-before 1 )
      ("n" "Next Task" entry (file+headline org-default-notes-file "Tasks")
       "** NEXT %? \nDEADLINE: %t")
+     ;; BEGIN_GEMINI
      ("l" "Lecture")
      ("la" "Announcement" entry
       (file+headline my/course-file "Announcements")
-      "* %^{Date}t %^{Announcement} :announce:\nVia: %^{Via|class|LMS}\n%?")
+      "* TODO %^{Announcement} :announce:\nSCHEDULED: %^{Date}t\n:PROPERTIES:\n:VIA: %^{Via|both|class|LMS|email}\n:END:\n%?")
      ("ld" "Deadline" entry
       (file+headline my/course-file "Deadlines")
       "* TODO %^{Todo} :deadline:\nDEADLINE: %^{Due}t\n%?")
      ("ll" "Class log" entry
       (file+olp+datetree my/course-file "Class log")
-      "* %^{Topic}\n:PROPERTIES:\n:LECTURE_NOTES: %a\n:END:\n** Covered\n%?\n")
+      "* %^{Topic}\n:PROPERTIES:\n:LECTURE_NOTES: %(my/course-capture-notes-link)\n:END:\n** Covered\n%?\n")
      ("lf" "Follow-ups" entry
       (file+olp+datetree my/course-file "Follow-ups")
-      "** Questions/misconceptions\n** Revisions :revise:\n")))
+      "* %^{Topic/Context}\n** Questions/misconceptions\n%?\n** Revisions :revise:\n")
+     ("lr" "Revision" entry
+      (file+function my/course-file my/course--goto-revisions)
+      "* TODO %^{Revision} :revise:%^{Scope|now|next}:\n:PROPERTIES:\n:SOURCE: %(my/course-capture-notes-link)\n:END:\n%?")
+     ;; END_GEMINI
+     ))
   ;; Toggle TeX input with "C-\"
   (default-input-method "TeX")
   ;; Set up bibliography locations
@@ -151,23 +155,27 @@
 (advice-add 'quail-input-method :around #'my/quail-skip-in-org-math)
 
 ;; Sets up org-mode files for capture/refile.
+;; BEGIN_GEMINI
 (cond
  ((eq system-type 'darwin)
-  (setq org-agenda-files '("~/Documents/org"
-                           "~/Google Drive/My Drive/org"
-                           "~/Google Drive/My Drive/org/roam/"
-                           "~/Google Drive/My Drive/org/roam/daily/"
-                           "~/Sync/beorg"))
+  (setq org-agenda-files
+        `("~/Documents/org"
+          ,(expand-file-name "org" my/cloud-storage)
+          ,(expand-file-name "org/roam/" my/cloud-storage)
+          ,(expand-file-name "org/roam/daily/" my/cloud-storage)
+          "~/Sync/beorg"))
   (setq org-default-notes-file
         (expand-file-name "~/Sync/beorg/inbox.org")))
  ((eq system-type 'gnu/linux)
-  (setq org-agenda-files '("~/org"
-                           "~/beorg"
-                           "~/beorg/projects"
-                           "~/GoogleDrive/org"
-                           "~/GoogleDrive/org/roam/daily/"))
+  (setq org-agenda-files
+        `("~/org"
+          "~/beorg"
+          "~/beorg/projects"
+          ,(expand-file-name "org" my/cloud-storage)
+          ,(expand-file-name "org/roam/daily/" my/cloud-storage)))
   (setq org-default-notes-file
         (expand-file-name "~/beorg/inbox.org"))))
+;; END_GEMINI
 
 (setq org-refile-targets
       '((nil :maxlevel . 3)
@@ -294,16 +302,27 @@
 
 ;;; Course management and assessment
 ;; Courses are tracked using one `.org' file per semester.
-;; BEGIN_CLAUDE
-(defvar my/courses-directory (expand-file-name "org/roam/courses" my/cloud-storage)
-  "Location of course files.")
-(add-to-list 'org-agenda-files my/courses-directory)
+;; BEGIN_GEMINI
+(defcustom my/courses-directory
+  (expand-file-name "org/roam/courses" my/cloud-storage)
+  "Directory containing per-semester course `.org' files."
+  :type 'directory
+  :group 'my-config)
+
+(when (file-directory-p my/courses-directory)
+  (add-to-list 'org-agenda-files my/courses-directory))
+
+(defun my/course-files ()
+  "Return a list of `.org' course files in `my/courses-directory'."
+  (when (file-directory-p my/courses-directory)
+    (directory-files my/courses-directory t "\\.org\\'")))
 
 (defun my/new-course (code title semester)
-  "Create a course file for CODE, TITLE, SEMESTER and open it."
+  "Create a course file for CODE, TITLE, and SEMESTER and open it."
   (interactive
    "sCourse code (e.g., MATH 161): \nsTitle: \nsSemester: ")
   (make-directory my/courses-directory t)
+  (add-to-list 'org-agenda-files my/courses-directory)
   (let ((file (expand-file-name
                (concat (mapconcat
                         (lambda (s)
@@ -315,40 +334,126 @@
     (when (file-exists-p file)
       (user-error "%s already exists" file))
     (find-file file)
-    (insert (format "#+title: %s: %s, %s\n#+filetags: :course:\n\n* Announcements\n* Deadlines\n* Class log\n* Follow-ups\n"
-                    code title semester))
+    (insert (format ":PROPERTIES:\n:CODE: %s\n:SEMESTER: %s\n:STATUS: active\n:NOTES_DIR:\n:END:\n#+title: %s: %s, %s\n#+category: %s\n#+filetags: :course:teaching:\n\n* Announcements\n* Deadlines\n* Class log\n* Follow-ups\n* Revisions\n"
+                    code semester code title semester code))
     (goto-char (point-min))
     ;; Make it a Roam node if it lives under `org-roam-directory'.
     (when (and (bound-and-true-p org-roam-directory)
-               (string-prefix-p (expand-file-name org-roam-directory)
-                                (expand-file-name my/courses-directory)))
+               (file-in-directory-p my/courses-directory org-roam-directory))
       (org-id-get-create))
     (save-buffer)))
 
-(defvar my/course-last nil)
-(defvar my/course--current nil)
-(defun my/course-file ()
-  "Prompt for a course file, once per capture."
-  ;; Check if `my/course--current' is already defined.  If not, define it.
-  (or my/course--current
-      (let ((choice (completing-read
-                     "Course: "
-                     (mapcar #'file-name-base
-                             (directory-files my/courses-directory nil "\\.org\\'"))
-                     nil t nil nil my/course-last)))
-        (setq my/course-last choice
-              my/course--current (expand-file-name (concat choice ".org")
-                                                   my/courses-directory)))))
+(defvar my/course-last nil
+  "Base name of the most recently selected course file.")
+(defvar my/course--in-capture nil
+  "Non-nil while `org-capture' is preparing a template.")
+(defvar my/course--current nil
+  "Course file cached for the current `org-capture' invocation.")
 
-(add-hook 'org-capture-after-finalize-hook
-          (lambda () (setq my/course--current nil)))
+(defun my/course--with-capture-cache (orig-fn &rest args)
+  "Scope `my/course--current' to a single `org-capture' invocation.
+ORIG-FN and ARGS are `org-capture' and its arguments.  Dynamic
+binding ensures the cache is cleared even if capture is aborted
+with `C-g' during template expansion."
+  (let ((my/course--in-capture t)
+        (my/course--current nil))
+    (apply orig-fn args)))
+
+(advice-add 'org-capture :around #'my/course--with-capture-cache)
+
+(defun my/course-file ()
+  "Prompt for a course file, caching the choice during `org-capture'."
+  (or (and my/course--in-capture my/course--current)
+      (let ((files (my/course-files)))
+        (unless files
+          (user-error "No course files found in %s; run `my/new-course' first"
+                      my/courses-directory))
+        (let* ((names (mapcar #'file-name-base files))
+               (cur (and (buffer-file-name)
+                         (file-in-directory-p (buffer-file-name)
+                                              my/courses-directory)
+                         (file-name-base (buffer-file-name))))
+               (default (cond ((and cur (member cur names)) cur)
+                              ((and my/course-last (member my/course-last names))
+                               my/course-last)))
+               (choice (completing-read
+                        (format-prompt "Course" default)
+                        names nil t nil nil default))
+               (path (expand-file-name (concat choice ".org")
+                                       my/courses-directory)))
+          (setq my/course-last choice)
+          (when my/course--in-capture
+            (setq my/course--current path))
+          path))))
+
+(defun my/course-open ()
+  "Open a course file from `my/courses-directory'."
+  (interactive)
+  (find-file (my/course-file)))
+
+(defun my/course--goto-top-heading (heading)
+  "Move point to top-level HEADING in the current Org buffer.
+Create HEADING at the end of the buffer if it does not exist yet."
+  (goto-char (point-min))
+  (if (re-search-forward
+       (format "^\\* %s\\(?:[ \t]+:[^ \t\n]+:\\)?[ \t]*$" (regexp-quote heading))
+       nil t)
+      (goto-char (match-beginning 0))
+    (goto-char (point-max))
+    (unless (bolp) (insert "\n"))
+    (let ((pos (point)))
+      (insert "* " heading "\n")
+      (goto-char pos))))
+
+(defun my/course--goto-revisions ()
+  "Move point to the top-level Revisions heading in a course file."
+  (my/course--goto-top-heading "Revisions"))
+
+(defcustom my/course-notes-file-regexp
+  "\\.\\(?:tex\\|pdf\\|org\\|md\\|sage\\|ipynb\\)\\'"
+  "Regexp matching external lecture-notes filenames for capture links."
+  :type 'regexp
+  :group 'my-config)
+
+(defun my/course-capture-notes-link ()
+  "Return the stored capture link only when capturing from lecture notes.
+Checks whether the buffer that invoked `org-capture' visits a file
+outside `my/courses-directory' that either lives inside the target
+course's `:NOTES_DIR:' property (when set and existing) or matches
+`my/course-notes-file-regexp'.  Returns an empty string otherwise."
+  (let* ((orig-buf (org-capture-get :original-buffer))
+         (orig-file (and (buffer-live-p orig-buf)
+                         (buffer-file-name orig-buf)))
+         (target-buf (org-capture-get :buffer))
+         (raw-notes-dir (when (buffer-live-p target-buf)
+                          (with-current-buffer target-buf
+                            (org-with-point-at 1
+                              (org-entry-get nil "NOTES_DIR")))))
+         (notes-dir (when (and raw-notes-dir
+                               (not (string-empty-p (string-trim raw-notes-dir))))
+                      (expand-file-name (string-trim raw-notes-dir)
+                                        my/cloud-storage)))
+         (ann (or (org-capture-get :annotation) "")))
+    (if (and orig-file
+             (not (string-empty-p ann))
+             (not (and (file-directory-p my/courses-directory)
+                       (file-in-directory-p orig-file my/courses-directory)))
+             (not (and (bound-and-true-p minimal-emacs-user-directory)
+                       (file-directory-p minimal-emacs-user-directory)
+                       (file-in-directory-p orig-file minimal-emacs-user-directory)))
+             (if (and notes-dir (file-directory-p notes-dir))
+                 (file-in-directory-p orig-file notes-dir)
+               (let ((case-fold-search t))
+                 (string-match-p my/course-notes-file-regexp orig-file))))
+        ann
+      "")))
 
 (add-to-list 'org-agenda-custom-commands
              '("C" "Course deadlines (14 days)" agenda ""
                ((org-agenda-span 14)
                 (org-agenda-entry-types '(:deadline))
-                (org-agenda-files
-                 (directory-files my/courses-directory t "\\.org\\'")))))
+                (org-agenda-files (my/course-files)))))
+;; END_GEMINI
 
 (provide 'init-org)
 ;;; init-org.el ends here

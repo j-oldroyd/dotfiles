@@ -114,7 +114,7 @@
 ;; BEGIN_GEMINI
 (defun my/org-capture-multi-select (prompt choices &optional separator)
   "Prompt for multiple selections from CHOICES separated by commas.
-Returns selected items joined by SEPARATOR (defaults to a single space)."
+Returns selected items joined by SEPARATOR (defaults to \":\")."
   (let ((sep (or separator ":")))
     (mapconcat #'identity
                (completing-read-multiple prompt choices)
@@ -167,7 +167,7 @@ Returns selected items joined by SEPARATOR (defaults to a single space)."
         (org-entry-put (point) "LAST_MODIFIED" (format-time-string "[%Y-%m-%d %a %H:%M]"))))))
 
 (add-hook 'before-save-hook #'my/org-roam-auto-update-last-modified)
-;; #+END_GEMINI
+;; END_GEMINI
 
 ;; org-roam-ui defaults taken from GitHub
 (use-package org-roam-ui

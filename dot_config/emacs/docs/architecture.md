@@ -54,7 +54,7 @@ Order is strict when loading `lisp/init-custom.el`:
 | `lisp/init-meow.el` | Modal editing, custom leader map, window map, mode state defaults | `meow`, `meow-tree-sitter`, `my/meow-leader-map`, `my/window-map` |
 | `lisp/init-term.el` | Terminal emulation (macOS only) | `ghostel`, `consult-ghostel`, `my/ghostel-send-C-k-and-kill` |
 | `lisp/init-window.el` | Home-row window jumping and deletion | `ace-window` |
-| `lisp/init-org.el` | Org core, GTD, agenda dashboards, course tracking, Org math/Babel | `org`, `org-modern`, `org-latex-preview`, `org-transclusion`, `org-gtd`, `org-edna`, `org-super-agenda`, `ob-sagemath`, `my/new-course`, `my/course-file`, `my/quail-skip-in-org-math` |
+| `lisp/init-org.el` | Org core, GTD, agenda dashboards, course tracking, Org math/Babel | `org`, `org-modern`, `org-latex-preview`, `org-transclusion`, `org-gtd`, `org-edna`, `org-super-agenda`, `ob-sagemath`, `my/new-course`, `my/course-file`, `my/course-open`, `my/course-capture-notes-link`, `my/quail-skip-in-org-math` |
 | `lisp/init-notes.el` | Zettelkasten notes, dailies, bibliography, document notes | `org-roam`, `org-roam-ui`, `org-noter`, `djvu`, `bib-mode`, `citar`, `citar-org-roam`, `citar-embark`, `oc-csl`, `my/meeting-person-link`, `my/org-roam-update-metadata` |
 | `lisp/init-mail.el` | Multi-account email, Org-authored HTML email, `format=flowed` | `mu4e`, `nano-mu4e`, `smtpmail`, `org-msg`, `messages-are-flowing`, `my/org-export-format-timestamps` |
 | `lisp/init-docs.el` | PDF and EPUB viewing | `pdf-tools` (`pdf-view-roll-minor-mode`), `pdf-meta-edit`, `nov`, `bugfix-display-line-numbers--turn-on` |
@@ -116,7 +116,6 @@ Check this list before introducing new bindings to avoid collisions:
 
 ## Known Architectural Quirks & Active Transitions
 
-1. **`org-todo-keywords` override**: `org-todo-keywords` is declared in `org`'s `:custom` block in `lisp/init-org.el`, then overridden by `org-gtd`'s `:custom` block (`TODO(T)`, `NEXT(N)`, `WAIT(W)`, `DONE(D)`, `CNCL(C)`). `org-gtd`'s states win at runtime.
-2. **Cloud/sync paths split across files**: `my/cloud-storage` (`~/Google Drive`) and `my/sync-directory` (`~/Sync`) are defined in `pre-init.el` with macOS defaults, whereas `lisp/init-org.el` branches directly on `system-type` for `org-agenda-files`, `org-default-notes-file`, and `org-gtd-directory`.
-3. **Open `FIXME` in `lisp/init-latex.el`**: `my/sage-shell-sagetex-tex-master-maybe` quotes `TeX-master` when it is a string, and there is a commented-out `:filter-return #'shell-quote-argument` advice with a `FIXME` note about double-quoting paths containing spaces.
-4. **Linux mail context matcher in `lisp/init-mail.el`**: In the `gnu/linux` branch of `mu4e-contexts`, both `wvwc-mail` and `math-gmail` currently check `(string-prefix-p "/gmail" ...)` in `:match-func` while setting maildir variables under `/wvwc-mail/...` and `/math-gmail/...`—keep this in mind if troubleshooting Linux `mu4e` context matching.
+1. **Sync paths split across files**: `my/cloud-storage` (`~/Google Drive`) and `my/sync-directory` (`~/Sync`) are defined in `pre-init.el` with macOS defaults. Google Drive paths in `lisp/init-org.el` derive from `my/cloud-storage`, whereas local/Syncthing `beorg` and `org-gtd-directory` paths still branch directly on `system-type`.
+2. **Open `FIXME` in `lisp/init-latex.el`**: `my/sage-shell-sagetex-tex-master-maybe` quotes `TeX-master` when it is a string, and there is a commented-out `:filter-return #'shell-quote-argument` advice with a `FIXME` note about double-quoting paths containing spaces.
+3. **Linux mail context matcher in `lisp/init-mail.el`**: In the `gnu/linux` branch of `mu4e-contexts`, both `wvwc-mail` and `math-gmail` currently check `(string-prefix-p "/gmail" ...)` in `:match-func` while setting maildir variables under `/wvwc-mail/...` and `/math-gmail/...`—keep this in mind if troubleshooting Linux `mu4e` context matching.

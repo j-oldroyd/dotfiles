@@ -6,6 +6,19 @@ Chronological log of notable changes made to this Emacs configuration—what cha
 
 ## 2026-12-23
 
+### Course Capture & Tracking Quick Fixes (`lisp/init-org.el`, `lisp/init-notes.el`)
+- **Leak-free course selection & guards (`lisp/init-org.el`)**:
+  - Converted `my/courses-directory` to a `defcustom` (`:group 'my-config`), guarded `org-agenda-files` registration and `C-c a C` via `my/course-files`, and switched `my/new-course` to `file-in-directory-p` for safe Org-roam directory detection.
+  - Replaced `org-capture-after-finalize-hook` cache clearing with `:around` advice `my/course--with-capture-cache` on `org-capture` using dynamic binding (`my/course--in-capture`, `my/course--current`), so aborting with `C-g` mid-capture never leaks stale course selection.
+  - Added `my/course-open` to open a course file directly via completion (defaulting to the current course buffer or `my/course-last`).
+- **Course metadata & `C-c c l` capture improvements (`lisp/init-org.el`)**:
+  - Updated `my/new-course` to seed top-level properties (`:CODE:`, `:SEMESTER:`, `:STATUS: active`, `:NOTES_DIR:`, plus Org-roam `:ID:`), `#+category: <CODE>`, `#+filetags: :course:teaching:` (so `NEXT` tasks group under `Teaching` in `C-c a d`), and a top-level `* Revisions` section.
+  - Updated `la` (Announcement) to use `TODO`, `SCHEDULED:`, and `:VIA: both|class|LMS|email`; fixed `lf` (Follow-ups) to use a single root heading with `%?`; added `lr` (Revision) targeting top-level `* Revisions` via `my/course--goto-revisions` (avoiding collisions with nested `Revisions` subheadings and creating `* Revisions` in older course files).
+  - Added `my/course-capture-notes-link` (`my/course-notes-file-regexp`) so `ll` (`:LECTURE_NOTES:`) and `lr` (`:SOURCE:`) only record capture links when invoked from external lecture notes (files inside `:NOTES_DIR:` when set, or matching notes extensions outside `my/courses-directory` and Emacs config).
+- **Adjacent cleanups (`lisp/init-org.el`, `lisp/init-notes.el`)**:
+  - Removed the shadowed `org-todo-keywords` `:custom` entry in `lisp/init-org.el` (already controlled by `org-gtd`) and derived Google Drive paths in `org-agenda-files` from `my/cloud-storage`.
+  - Fixed `my/org-capture-multi-select`'s docstring default separator (`":"`) and the `;; END_GEMINI` marker typo in `lisp/init-notes.el`.
+
 ### Retire Legacy Grading Helpers & Port Gnuplot Histogram (`lisp/init-org.el`, `lisp/init-grading.el`)
 - Removed the 6 legacy checkbox-based grading functions from `lisp/init-org.el` (`my/org-grading-calculate-score`, `org-dblock-write:grading-score`, `my/org-grading-broadcast-item`, `my/grading-generate-summary-report`, `my/grading-distribution-histogram`, `my/grading-master-report`), leaving course tracking (`my/new-course`, `my/course-file`) untouched.
 - Ported the binned Gnuplot histogram to `lisp/init-grading.el` using `grading--all-student-data`, `grading--criteria-of`, `grading--question-graded-p`, and `grading--sum` (graded students only, no PII in the output table):
