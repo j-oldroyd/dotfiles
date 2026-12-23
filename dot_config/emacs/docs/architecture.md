@@ -60,7 +60,7 @@ Order is strict when loading `lisp/init-custom.el`:
 | `lisp/init-docs.el` | PDF and EPUB viewing | `pdf-tools` (`pdf-view-roll-minor-mode`), `pdf-meta-edit`, `nov`, `bugfix-display-line-numbers--turn-on` |
 | `lisp/init-latex.el` | Mathematical LaTeX authoring, snippets, SyncTeX, SageTeX | `auctex`, `reftex`, `cdlatex`, `yasnippet`, `latexdiff`, `sage-shell-mode`, `my/TeX-error-delete-window` |
 | `lisp/init-lean.el` | Lean 4 theorem prover support | `lean4-mode` |
-| `lisp/init-grading.el` | Rubric-based Org grading, LO assessment, isolated PDF feedback export | `grading` group, `grading-sync-rubric`, `grading-add-student`, `grading-export-student`, `grading-export-all-students`, `grading-outcome-summary`, `org-grader-mode` |
+| `lisp/init-grading.el` | Rubric-based Org grading, LO assessment, isolated PDF feedback export, CSV export | `grading` group, `grading-menu`, `grading-sync-rubric`, `grading-add-rubric-item`, `grading-add-student`, `grading-add-roster`, `grading-outcome-summary`, `grading-item-analysis`, `grading-student-summary`, `grading-export-student`, `grading-export-all-students`, `grading-export-csv`, `org-grader-mode` |
 | `auctex-styles/zref-clever.el` | Private AUCTeX style hook for `zref-clever` | `\zcref`, `\zcpageref`, `\zcsetup`, `\zcRefTypeSetup`, `\zcLanguageSetup` |
 
 ---
@@ -88,7 +88,7 @@ Order is strict when loading `lisp/init-custom.el`:
 Check this list before introducing new bindings to avoid collisions:
 
 - **`C-c` prefixes & commands**:
-  - `C-c a`: `org-agenda` globally; overridden locally by `org-grader-mode-prefix-map` (`a`, `e`, `i`, `n`, `s`) when `org-grader-mode` is active.
+  - `C-c a`: `org-agenda` globally; overridden locally by `org-grader-mode-prefix-map` (`.`/`G`/`g` `grading-menu`, `f`/`z`/`s`/`x` scoring, `n`/`p`/`u`/`N`/`P` navigation, `i`/`c` comments, `a`/`A`/`+`/`S`/`R`/`o`/`B`/`C`/`e`/`E` rubric/report/export; under Meow's `SPC a`, use `.` or `G` for `grading-menu` because Keypad reserves lowercase `?g` for `C-M-`) when `org-grader-mode` is active.
   - `C-c b`: `org-switchb`
   - `C-c c`: `org-capture` globally (also `org-gtd-organize` in `org-gtd-clarify-mode-map`)
   - `C-c d`: `org-gtd` (`c`, `e`, `p`, `m`, `n`, `r`, `s`)

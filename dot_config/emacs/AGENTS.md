@@ -36,6 +36,7 @@ Core stack:
 - **Explain non-trivial Elisp concisely**: When writing or modifying non-obvious Elisp (advice, hooks, keymaps, macros, Org/AUCTeX internals), briefly explain how and why it works so the user can learn from and maintain it.
 - **Prefer Emacs core & existing packages**: Before adding a new package or altering Meow/Emacs keybindings, check whether Emacs built-ins or an already-configured package can accomplish the task. Only propose trade-offs when the task can be solved with existing packages or Emacs core modules, or when changing established keybindings—confirm before introducing a new dependency or overriding bindings.
 - **Verify edits with `emacs --batch`**: Before finishing any `.el` change, run syntax/balanced-parenthesis checks (and pure-Elisp smoke tests where feasible) via `emacs --batch`, without leaving stray `.elc` files in the repo. See [elisp-conventions.md](docs/elisp-conventions.md) for the exact commands.
+- **Log substantial changes in `docs/changelog.md`**: After meaningful feature, workflow, or keybinding changes, append a concise dated entry to [docs/changelog.md](docs/changelog.md) and keep [docs/workflows.md](docs/workflows.md) and [docs/architecture.md](docs/architecture.md) in sync.
 
 ---
 
@@ -44,3 +45,4 @@ Core stack:
 - [docs/architecture.md](docs/architecture.md): Read when modifying init order, module wiring, paths (`var/` vs config root), Meow/global keybindings, or debugging cross-module interactions.
 - [docs/elisp-conventions.md](docs/elisp-conventions.md): Read before writing or editing `.el` files for file headers, `use-package`/Elpaca idioms, cross-platform patterns, and `emacs --batch` verification commands.
 - [docs/workflows.md](docs/workflows.md): Read when working on domain features—AUCTeX/CDLaTeX/PDF Tools, Org-mode/GTD, rubric grading, Org-roam/Citar, Lean 4, or `mu4e`/`org-msg`.
+- [docs/changelog.md](docs/changelog.md): Chronological log of notable configuration changes, rationale, and new commands/options.
