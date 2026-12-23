@@ -824,6 +824,114 @@ Zero-max criteria leave % Full and % Zero blank."
   "Dynamic block writer for `grading-student-summary'."
   (grading--insert-table (grading-student-summary)))
 
+(defcustom grading-histogram-bin-size 5
+  "Default bin width in points for `grading-distribution-histogram'."
+  :type 'number
+  :group 'grading)
+
+(defun grading--normalize-bin-size (bin-size)
+  "Return a positive numeric bin size derived from BIN-SIZE.
+Falls back to `grading-histogram-bin-size' when BIN-SIZE is nil or zero."
+  (let ((size (if (or (null bin-size) (and (numberp bin-size) (zerop bin-size)))
+                  grading-histogram-bin-size
+                bin-size)))
+    (unless (and (numberp size) (> size 0))
+      (user-error "Histogram bin size must be a positive number: %S" size))
+    size))
+
+(defun grading-distribution-histogram-rows (&optional bin-size)
+  "Return binned score-distribution rows suitable for an Org table.
+Uses graded student totals from `grading--all-student-data' (no student
+names are included) and groups them into bins of width BIN-SIZE
+\(defaulting to `grading-histogram-bin-size')."
+  (let* ((size (grading--normalize-bin-size bin-size))
+         (students (grading--all-student-data))
+         (scores '())
+         (frequencies (make-hash-table :test #'eql)))
+    (dolist (data students)
+      (let ((all (grading--criteria-of data)))
+        (when (grading--question-graded-p all)
+          (push (grading--sum all :score) scores))))
+    (if (null scores)
+        '(("Range" "Frequency") hline)
+      (let* ((min-idx (min 0 (floor (apply #'min scores) size)))
+             (max-idx (floor (apply #'max scores) size))
+             rows)
+        (dolist (score scores)
+          (let ((idx (floor score size)))
+            (puthash idx (1+ (gethash idx frequencies 0)) frequencies)))
+        (let ((idx min-idx))
+          (while (<= idx max-idx)
+            (let* ((lo (* idx size))
+                   (hi (if (integerp size)
+                           (+ lo (1- size))
+                         (+ lo size)))
+                   (label (format "%s-%s" (grading--num lo) (grading--num hi))))
+              (push (list label (gethash idx frequencies 0)) rows))
+            (cl-incf idx)))
+        (append '(("Range" "Frequency") hline) (nreverse rows))))))
+
+(defun org-dblock-write:grading-histogram (params)
+  "Dynamic block writer for `grading-distribution-histogram-rows'.
+Accepts an optional `:bin-size' parameter."
+  (grading--insert-table
+   (grading-distribution-histogram-rows (plist-get params :bin-size))))
+
+(defun grading-distribution-histogram (&optional bin-size)
+  "Generate a grade distribution table and Gnuplot histogram buffer.
+Uses graded student totals from the current gradebook buffer and groups
+them into bins of width BIN-SIZE (defaulting to
+`grading-histogram-bin-size').  The output buffer contains both an
+Org `#+PLOT:' header (`C-c \" g') and a runnable Gnuplot Babel block
+\(`C-c C-c')."
+  (interactive
+   (list (let ((raw (read-string
+                     (format "Bin size (default %s): "
+                             (grading--num grading-histogram-bin-size)))))
+           (if (string-blank-p raw)
+               grading-histogram-bin-size
+             (string-to-number raw)))))
+  (let* ((size (grading--normalize-bin-size bin-size))
+         (rows (grading-distribution-histogram-rows size))
+         (data-rows (cddr rows))
+         (source-dir default-directory)
+         (base (if (buffer-file-name)
+                   (file-name-sans-extension (file-name-nondirectory (buffer-file-name)))
+                 "gradebook"))
+         (plot-file (concat base "-dist.png"))
+         (title (grading--gradebook-title)))
+    (if (null data-rows)
+        (message "No graded students found in current gradebook")
+      (with-current-buffer (get-buffer-create "*Grade Distribution*")
+        (erase-buffer)
+        (setq default-directory source-dir)
+        (insert (format "#+TITLE: %s — Grade Distribution\n" title)
+                (format "#+DATE: %s\n" (format-time-string "%Y-%m-%d"))
+                "#+OPTIONS: toc:nil\n\n"
+                (format "Bin size: %s points\n\n" (grading--num size))
+                "#+ATTR_LATEX: :width 10cm\n"
+                (format "#+PLOT: title:\"Grade Distribution (Bin Size: %s)\" ind:1 type:2d with:boxes set:\"style fill solid\" set:\"yrange [0:]\"\n"
+                        (grading--num size))
+                "#+NAME: distribution-table\n")
+        (grading--insert-table rows)
+        (goto-char (point-max))
+        (insert (format "\n#+BEGIN_SRC gnuplot :var data=distribution-table :file %s :results graphics file :exports results\n"
+                        plot-file)
+                (format "set title '%s — Grade Distribution'\n"
+                        (replace-regexp-in-string "'" "''" title))
+                "set style data histograms\n"
+                "set style fill solid\n"
+                "set yrange [0:*]\n"
+                "set boxwidth 0.75\n"
+                "set xlabel 'Score Range'\n"
+                "set ylabel 'Frequency'\n"
+                "plot data using 2:xtic(1) notitle\n"
+                "#+END_SRC\n")
+        (org-mode)
+        (goto-char (point-min))
+        (display-buffer (current-buffer))
+        (message "Press 'C-c C-c' in the gnuplot block or 'C-c \" g' in the table to generate the graph.")))))
+
 (defun org-dblock-write:grading-items (_params)
   "Dynamic block writer for `grading-item-analysis'."
   (grading--insert-table (grading-item-analysis)))
@@ -1812,6 +1920,7 @@ canned comment body from `grading-rubric-file') via `completing-read'."
                  ("a" "Add student" grading-add-student)
                  ("A" "Import roster" grading-add-roster)
                  ("B" "Report blocks" grading-insert-report-blocks)
+                 ("H" "Histogram (Gnuplot)" grading-distribution-histogram)
                  ("C" "Export CSV" grading-export-csv)
                  ("e" "Export student" grading-export-student)
                  ("E" "Export all" grading-export-all-students)
@@ -1827,6 +1936,7 @@ canned comment body from `grading-rubric-file') via `completing-read'."
                    ("a" . ,#'grading-add-student)
                    ("A" . ,#'grading-add-roster)
                    ("B" . ,#'grading-insert-report-blocks)
+                   ("H" . ,#'grading-distribution-histogram)
                    ("c" . ,#'grading-insert-comment)
                    ("C" . ,#'grading-export-csv)
                    ("e" . ,#'grading-export-student)

@@ -4,6 +4,17 @@ Chronological log of notable changes made to this Emacs configuration—what cha
 
 ---
 
+## 2026-12-23
+
+### Retire Legacy Grading Helpers & Port Gnuplot Histogram (`lisp/init-org.el`, `lisp/init-grading.el`)
+- Removed the 6 legacy checkbox-based grading functions from `lisp/init-org.el` (`my/org-grading-calculate-score`, `org-dblock-write:grading-score`, `my/org-grading-broadcast-item`, `my/grading-generate-summary-report`, `my/grading-distribution-histogram`, `my/grading-master-report`), leaving course tracking (`my/new-course`, `my/course-file`) untouched.
+- Ported the binned Gnuplot histogram to `lisp/init-grading.el` using `grading--all-student-data`, `grading--criteria-of`, `grading--question-graded-p`, and `grading--sum` (graded students only, no PII in the output table):
+  - Added `grading-histogram-bin-size` (default `5`), `grading--normalize-bin-size`, and `grading-distribution-histogram-rows` (supports integer, fractional, and negative scores via `floor`).
+  - Added `org-dblock-write:grading-histogram` (accepts optional `:bin-size`).
+  - Added `grading-distribution-histogram` (bound to `H` in `grading-menu` and `org-grader-mode-prefix-map`), emitting a `*Grade Distribution*` buffer with `default-directory` set to the gradebook's directory, both `#+PLOT:` and `#+BEGIN_SRC gnuplot` blocks writing `<gradebook>-dist.png`, and a safe empty-gradebook message.
+
+---
+
 ## 2026-12-19
 
 ### Grading Assessment & Sync Pass (`lisp/init-grading.el`)

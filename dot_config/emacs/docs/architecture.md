@@ -54,13 +54,13 @@ Order is strict when loading `lisp/init-custom.el`:
 | `lisp/init-meow.el` | Modal editing, custom leader map, window map, mode state defaults | `meow`, `meow-tree-sitter`, `my/meow-leader-map`, `my/window-map` |
 | `lisp/init-term.el` | Terminal emulation (macOS only) | `ghostel`, `consult-ghostel`, `my/ghostel-send-C-k-and-kill` |
 | `lisp/init-window.el` | Home-row window jumping and deletion | `ace-window` |
-| `lisp/init-org.el` | Org core, GTD, agenda dashboards, course tracking, legacy grading, Org math/Babel | `org`, `org-modern`, `org-latex-preview`, `org-transclusion`, `org-gtd`, `org-edna`, `org-super-agenda`, `ob-sagemath`, `my/new-course`, `my/course-file`, `my/quail-skip-in-org-math`, legacy `my/org-grading-*` / `my/grading-*` |
+| `lisp/init-org.el` | Org core, GTD, agenda dashboards, course tracking, Org math/Babel | `org`, `org-modern`, `org-latex-preview`, `org-transclusion`, `org-gtd`, `org-edna`, `org-super-agenda`, `ob-sagemath`, `my/new-course`, `my/course-file`, `my/quail-skip-in-org-math` |
 | `lisp/init-notes.el` | Zettelkasten notes, dailies, bibliography, document notes | `org-roam`, `org-roam-ui`, `org-noter`, `djvu`, `bib-mode`, `citar`, `citar-org-roam`, `citar-embark`, `oc-csl`, `my/meeting-person-link`, `my/org-roam-update-metadata` |
 | `lisp/init-mail.el` | Multi-account email, Org-authored HTML email, `format=flowed` | `mu4e`, `nano-mu4e`, `smtpmail`, `org-msg`, `messages-are-flowing`, `my/org-export-format-timestamps` |
 | `lisp/init-docs.el` | PDF and EPUB viewing | `pdf-tools` (`pdf-view-roll-minor-mode`), `pdf-meta-edit`, `nov`, `bugfix-display-line-numbers--turn-on` |
 | `lisp/init-latex.el` | Mathematical LaTeX authoring, snippets, SyncTeX, SageTeX | `auctex`, `reftex`, `cdlatex`, `yasnippet`, `latexdiff`, `sage-shell-mode`, `my/TeX-error-delete-window` |
 | `lisp/init-lean.el` | Lean 4 theorem prover support | `lean4-mode` |
-| `lisp/init-grading.el` | Rubric-based Org grading, LO assessment, isolated PDF feedback export, CSV export | `grading` group, `grading-menu`, `grading-sync-rubric`, `grading-add-rubric-item`, `grading-add-student`, `grading-add-roster`, `grading-outcome-summary`, `grading-item-analysis`, `grading-student-summary`, `grading-export-student`, `grading-export-all-students`, `grading-export-csv`, `org-grader-mode` |
+| `lisp/init-grading.el` | Rubric-based Org grading, LO assessment, isolated PDF feedback export, CSV export, Gnuplot histogram | `grading` group, `grading-menu`, `grading-sync-rubric`, `grading-add-rubric-item`, `grading-add-student`, `grading-add-roster`, `grading-outcome-summary`, `grading-item-analysis`, `grading-student-summary`, `grading-distribution-histogram`, `grading-export-student`, `grading-export-all-students`, `grading-export-csv`, `org-grader-mode` |
 | `auctex-styles/zref-clever.el` | Private AUCTeX style hook for `zref-clever` | `\zcref`, `\zcpageref`, `\zcsetup`, `\zcRefTypeSetup`, `\zcLanguageSetup` |
 
 ---
@@ -89,7 +89,7 @@ Order is strict when loading `lisp/init-custom.el`:
 Check this list before introducing new bindings to avoid collisions:
 
 - **`C-c` prefixes & commands**:
-  - `C-c a`: `org-agenda` globally; overridden locally by `org-grader-mode-prefix-map` (`.`/`G`/`g` `grading-menu`, `f`/`z`/`s`/`x` scoring, `n`/`p`/`u`/`N`/`P` navigation, `i`/`c` comments, `a`/`A`/`+`/`S`/`R`/`o`/`B`/`C`/`e`/`E` rubric/report/export; under Meow's `SPC a`, use `.` or `G` for `grading-menu` because Keypad reserves lowercase `?g` for `C-M-`) when `org-grader-mode` is active.
+  - `C-c a`: `org-agenda` globally; overridden locally by `org-grader-mode-prefix-map` (`.`/`G`/`g` `grading-menu`, `f`/`z`/`s`/`x` scoring, `n`/`p`/`u`/`N`/`P` navigation, `i`/`c` comments, `a`/`A`/`+`/`S`/`R`/`o`/`B`/`H`/`C`/`e`/`E` rubric/report/export; under Meow's `SPC a`, use `.` or `G` for `grading-menu` because Keypad reserves lowercase `?g` for `C-M-`) when `org-grader-mode` is active.
   - `C-c b`: `org-switchb`
   - `C-c c`: `org-capture` globally (also `org-gtd-organize` in `org-gtd-clarify-mode-map`)
   - `C-c d`: `org-gtd` (`c`, `e`, `p`, `m`, `n`, `r`, `s`)
@@ -116,8 +116,7 @@ Check this list before introducing new bindings to avoid collisions:
 
 ## Known Architectural Quirks & Active Transitions
 
-1. **Coexisting grading implementations**: `lisp/init-org.el` still contains older checkbox-based grading helpers (`my/org-grading-calculate-score`, `org-dblock-write:grading-score`, `my/org-grading-broadcast-item`, `my/grading-generate-summary-report`, `my/grading-distribution-histogram`, `my/grading-master-report`) alongside the newer rubric/property-based `lisp/init-grading.el`. Keep the legacy helpers intact unless asked to retire them.
-2. **`org-todo-keywords` override**: `org-todo-keywords` is declared in `org`'s `:custom` block in `lisp/init-org.el`, then overridden by `org-gtd`'s `:custom` block (`TODO(T)`, `NEXT(N)`, `WAIT(W)`, `DONE(D)`, `CNCL(C)`). `org-gtd`'s states win at runtime.
-3. **Cloud/sync paths split across files**: `my/cloud-storage` (`~/Google Drive`) and `my/sync-directory` (`~/Sync`) are defined in `pre-init.el` with macOS defaults, whereas `lisp/init-org.el` branches directly on `system-type` for `org-agenda-files`, `org-default-notes-file`, and `org-gtd-directory`.
-4. **Open `FIXME` in `lisp/init-latex.el`**: `my/sage-shell-sagetex-tex-master-maybe` quotes `TeX-master` when it is a string, and there is a commented-out `:filter-return #'shell-quote-argument` advice with a `FIXME` note about double-quoting paths containing spaces.
-5. **Linux mail context matcher in `lisp/init-mail.el`**: In the `gnu/linux` branch of `mu4e-contexts`, both `wvwc-mail` and `math-gmail` currently check `(string-prefix-p "/gmail" ...)` in `:match-func` while setting maildir variables under `/wvwc-mail/...` and `/math-gmail/...`—keep this in mind if troubleshooting Linux `mu4e` context matching.
+1. **`org-todo-keywords` override**: `org-todo-keywords` is declared in `org`'s `:custom` block in `lisp/init-org.el`, then overridden by `org-gtd`'s `:custom` block (`TODO(T)`, `NEXT(N)`, `WAIT(W)`, `DONE(D)`, `CNCL(C)`). `org-gtd`'s states win at runtime.
+2. **Cloud/sync paths split across files**: `my/cloud-storage` (`~/Google Drive`) and `my/sync-directory` (`~/Sync`) are defined in `pre-init.el` with macOS defaults, whereas `lisp/init-org.el` branches directly on `system-type` for `org-agenda-files`, `org-default-notes-file`, and `org-gtd-directory`.
+3. **Open `FIXME` in `lisp/init-latex.el`**: `my/sage-shell-sagetex-tex-master-maybe` quotes `TeX-master` when it is a string, and there is a commented-out `:filter-return #'shell-quote-argument` advice with a `FIXME` note about double-quoting paths containing spaces.
+4. **Linux mail context matcher in `lisp/init-mail.el`**: In the `gnu/linux` branch of `mu4e-contexts`, both `wvwc-mail` and `math-gmail` currently check `(string-prefix-p "/gmail" ...)` in `:match-func` while setting maildir variables under `/wvwc-mail/...` and `/math-gmail/...`—keep this in mind if troubleshooting Linux `mu4e` context matching.
