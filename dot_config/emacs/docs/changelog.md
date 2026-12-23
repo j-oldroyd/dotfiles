@@ -6,6 +6,17 @@ Chronological log of notable changes made to this Emacs configuration—what cha
 
 ## 2026-12-23
 
+### Unified Course Schema, Lecture Capture & Schedule Shifting (`lisp/init-courses.el`)
+- **Lecture-centric course schema**: Extended `course-new` to seed `:GRADEBOOK_DIR:`, `:MEETING_DAYS:`, `:TERM_START:`, `:TERM_END:`, dual `#+TODO:` lines (`course-todo-keywords-header`: GTD `TODO/NEXT/WAIT | DONE/CNCL` plus lecture `PLAN/READY | TAUGHT/SKIP`), `#+COLUMNS:` (`course-columns-format`), and `* Learning Outcomes` / `* Lectures` top-level sections (replacing the split `* Class log` and `* Follow-ups` datetrees).
+- **Upgraded `C-c c l` capture templates**:
+  - `la` now includes a delivery checklist (`- [ ] In class`, `- [ ] Posted on LMS`) alongside `:VIA:`.
+  - `ll` switched to an `item` template using `course--capture-target-lecture-note`, defaulting to today's or the most recent scheduled lecture (`course--default-lecture`) to append directly into `*** Covered`, `*** Questions & Misconceptions`, or `*** Plan` (auto-creating a fallback lecture entry if `* Lectures` is empty).
+  - `lr` now uses `course--capture-target-revision` so `:revise:now:`/`:revise:next:` items can be filed under either a chosen lecture's `*** Revisions :revise:` or `[Course-level] * Revisions`.
+- **Schedule generation & lecture shifting**:
+  - Added `course-semester-holidays`, `course-fixed-tags` (`("exam" "fixed")`), `course-movable-states` (`("PLAN" "READY")`), and pure calendar/weekday/holiday helpers (`course--parse-meeting-days`, `course--parse-holiday-spec`, `course--step-meeting-day`).
+  - Added `course-generate-schedule` to populate numbered `* Lectures` headings (`** PLAN L01 —` with `SCHEDULED:` timestamps and standardized subheadings) across MWF/TR/custom schedules while skipping holidays/breaks and persisting schedule metadata in the top property drawer.
+  - Added `course-shift-lectures` to shift the lecture at point and subsequent un-taught (`PLAN`/`READY`) lectures forward or backward by `N` meeting days while preserving time-of-day suffixes, hopping over holidays and `:exam:`/`:FIXED: t` milestones, and warning when lectures overflow `:TERM_END:`.
+
 ### Extract Course Planning Module & Course Archiving (`lisp/init-courses.el`, `lisp/init-org.el`, `post-init.el`)
 - **Dedicated `init-courses` module**: Moved all course-tracking code, `C-c c l` capture templates, and `C-c a C` course deadlines agenda out of `lisp/init-org.el` into `lisp/init-courses.el` (`defgroup 'courses`, `course-`/`course--` namespace), keeping `init-org.el` focused on general Org/GTD plumbing and preserving isolation from `init-grading.el`. Wired `(require 'init-courses)` in `post-init.el` after `init-notes` and before `init-grading`.
 - **Backward-compatibility aliases**: Added obsolete aliases for `my/courses-directory` → `course-directory` (preserving any pre-existing `custom.el` value), `my/course-notes-file-regexp`, `my/course-files`, `my/new-course`, `my/course-file`, `my/course-open`, `my/course-capture-notes-link`, and `my/course--goto-revisions`.

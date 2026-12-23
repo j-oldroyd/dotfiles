@@ -29,7 +29,7 @@ Move course management out of `lisp/init-org.el` into a dedicated module so `ini
 
 ## Phase 2 — Unified Course Schema & Lecture Planning
 
-### [ ] Task 2: Redesign the Course File Schema & Capture Flow
+### [x] Task 2: Redesign the Course File Schema & Capture Flow
 Replace the split `Class log` + `Follow-ups` datetrees with a unified lecture-centric structure where forward plans, actual coverage, student misconceptions, and revision notes live together per lecture.
 
 - Extend `course-new` (already seeding `:CODE:`, `:SEMESTER:`, `:STATUS: active`, `:NOTES_DIR:`, `#+category:`, `#+filetags: :course:teaching:`, and `* Revisions`) to also add:
@@ -48,7 +48,7 @@ Replace the split `Class log` + `Follow-ups` datetrees with a unified lecture-ce
 
 ---
 
-### [ ] Task 3: Semester Lecture Schedule Generator & Pacing/Slip Tools
+### [x] Task 3: Semester Lecture Schedule Generator & Pacing/Slip Tools
 Eliminate manual date entry when setting up a semester and handle real-world schedule drift cleanly.
 
 - Implement `course-generate-schedule`:
