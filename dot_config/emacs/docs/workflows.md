@@ -11,6 +11,7 @@ Files: `lisp/init-latex.el`, `auctex-styles/zref-clever.el`, `lisp/init-docs.el`
   - Meow defines the `?m` `inline-math` thing as `("\\(" . "\\)")`
   - Do not switch math delimiters back to `$...$`.
 - **CDLaTeX + YASnippet TAB integration**: `lisp/init-latex.el` embeds karthink's `cdlatex-in-yas-field` / `yas-next-field-or-cdlatex` bridge on `cdlatex-tab` and `yas-keymap`, alongside `my/yas-try-expanding-auto-snippets` on `post-command-hook` and `my/org-latex-yas` (enabling `latex-mode` snippets in `org-mode`). Modify `yasnippet`, `cdlatex`, or `org-mode` `<tab>` bindings with extreme care so snippet jumps and CDLaTeX expansion do not break.
+  - Personal YASnippets live outside this repo (e.g., under `var/snippets/`); provide snippet text to the user rather than creating a tracked `snippets/` directory unless asked. For `org-mode` heading/drawer snippets, set `# expand-env: ((yas-indent-line 'fixed) (yas-also-auto-indent-first-line nil))` (overriding `post-init.el`) and prefer empty tab-stops (`$1`, `$2`) or inline backtick Elisp over non-empty default placeholders so `TAB` advances cleanly through `cdlatex-in-yas-field`.
 - **RefTeX & `zref-clever`**: `reftex-ref-style-default-list` enables `"Default"` and `"Zref-clever"` (`\zcref` on `?z`, `\zcpageref` on `?Z`), backed by the private style hook in `auctex-styles/zref-clever.el`.
 - **PDF Tools & SyncTeX**:
   - AUCTeX views PDFs in `PDF Tools` with SyncTeX enabled (`TeX-source-correlate-mode t`) and reverts PDF buffers automatically via `TeX-after-compilation-finished-functions`.

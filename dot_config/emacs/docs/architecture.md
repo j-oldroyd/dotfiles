@@ -74,6 +74,7 @@ Order is strict when loading `lisp/init-custom.el`:
   - `b` `consult-buffer`, `B` `ibuffer`, `e` `mu4e`, `i` `cape-prefix-map` (loaded after `cape`), `k` `"H-k"`, `p` `project-prefix-map`, `r` `consult-ripgrep`, `s` `isearch-forward`, `t` `ghostel-project`, `v` `magit-status`, `w` `my/window-map`, `0–9` `meow-digit-argument`, `/` `meow-keypad-describe-key` (overrides the earlier `"H-/"` entry), `?` `meow-cheatsheet`.
 - **Window map (`SPC w`, `my/window-map`)**: Inherits from `window-prefix-map` and adds `h/j/k/l` (`windmove-*`) and `H/J/K/L` (`windmove-swap-states-*`).
 - **Buffer-local leader overlay pattern**: `org-grader-mode` in `lisp/init-grading.el` layers buffer-local bindings onto the global leader using `make-composed-keymap` (binding `"a"` to `org-grader-mode-prefix-map`) and sets buffer-local `meow-keypad-leader-dispatch` (or `meow-keymap-alist`), cleaning them up with `kill-local-variable` when disabled.
+- **Avoid Keypad modifier prefixes in `SPC` sub-keymaps**: Meow Keypad intercepts lowercase `g` (`meow-keypad-ctrl-meta-prefix`, `C-M-`), lowercase `m` (`meow-keypad-meta-prefix`, `M-`), and `SPC` (`meow-keypad-literal-prefix`) on every keystroke inside Keypad state. Never bind lowercase `g` or `m` as the primary key in any keymap dispatched under `SPC` (use safe keys such as `.` for transient menus or uppercase `G` instead).
 - **Custom Meow things**:
   - `?a` → `angle` (`<` `>`)
   - `?m` → `inline-math` (`\(` `\)`)

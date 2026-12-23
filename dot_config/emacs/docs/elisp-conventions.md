@@ -48,7 +48,7 @@ All files in `lisp/` follow the standard Emacs Lisp file layout:
 - **Hooks vs. abnormal `-functions` hooks**: `use-package`'s `:hook` keyword automatically appends `-hook` to the target symbol. For abnormal hooks ending in `-functions` (such as `TeX-after-compilation-finished-functions`, `org-export-before-parsing-functions`, or `completion-at-point-functions`), register handlers explicitly with `add-hook` inside `:init` or `:config`.
 - **Option & keymap idioms**:
   - Prefer `:custom` or `setopt` for `defcustom` variables, and `setq` for plain `defvar`s.
-  - Prefer `defvar-keymap` and `keymap-set` (Emacs 29+) when creating new keymaps (e.g., `my/window-map` in `lisp/init-meow.el`, `org-grader-mode-prefix-map` in `lisp/init-grading.el`).
+  - Prefer `keymap-set` (Emacs 29+) when binding keys. For keymaps that are actively iterated on or referenced by composed keymaps (like `org-grader-mode-prefix-map`), declare `(defvar <map> (make-sparse-keymap) ...)` and populate it in place via `keymap-set` rather than `defvar-keymap` alone, so reloading the file updates bindings immediately in a running Emacs session without requiring a restart.
 - **Lazy loading**: Prefer `:commands`, `:bind`, `:hook`, `:mode`, or `:defer t`. Reserve `:demand t` for packages needed immediately at startup (`compile-angel`, `ef-themes`, `easysession`, `org-gtd`).
 - **Core & existing packages first**: Check whether built-in Emacs features or already-installed packages solve the task before adding a new package. If an existing package or Emacs core module can cover it, explain the trade-offs and confirm before adding a dependency or changing established keybindings.
 
