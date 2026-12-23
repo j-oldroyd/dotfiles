@@ -1,0 +1,46 @@
+# Configuration Changelog
+
+Chronological log of notable changes made to this Emacs configuration—what changed, why, and key new commands or options. For current-state reference, see [workflows.md](workflows.md) and [architecture.md](architecture.md).
+
+---
+
+## 2026-12-19
+
+### Grading Assessment & Sync Pass (`lisp/init-grading.el`)
+- **Per-assignment rubric resolution**: Added `grading--rubric-file`, checking an inherited `:RUBRIC_FILE:` property before falling back to `grading-rubric-file`. Used across rubric loading, syncing, opening, comment bank lookup, and live item addition.
+- **Sync new questions**: Upgraded `grading-sync-rubric` to scan student subtrees (skipping non-student headings like `Assessment Summary`), append newly added master-rubric questions to every student, and scope syncing to the enclosing assignment subtree when `:RUBRIC_FILE:` is inherited.
+- **Live add-and-sync & roster import**:
+  - `grading-add-rubric-item` (`+`): Prompts for criterion title, tags, and `:MAX:`, appends it to the master rubric with an auto-generated `:RUBRIC_ID:` via `grading-next-rubric-id`, saves, runs `grading-sync-rubric`, and jumps point to the new criterion for the current student.
+  - `grading-add-roster` (`A`): Idempotently imports student names from plain-text lists (ignoring blanks and `#` comments) or `.csv` files (first column, handling quoted `"Last, First"` and skipping common header rows).
+- **Assessment best-practice summaries**:
+  - Upgraded `grading-outcome-summary` to compute per-student outcome percentages first and report `N`, `Mean %`, `Median %`, and `Proficient (>=75%)` (customizable via `grading-proficiency-threshold`), adding a `Description` column when `grading-outcome-descriptions` is non-nil.
+  - Added `grading-item-analysis` (`Question | Criterion | LO | Max | N | Mean | Median | % Full | % Zero`, leaving `% Full`/`% Zero` blank on `:MAX: 0` items).
+  - Added `grading-student-summary` (per-student question scores, `Total`, `Max`, `%`, plus class `Mean`, `Median`, `SD`, `Min`, `Q1`, `Q3`, `Max` rows over graded entries).
+  - Added Org dynamic blocks (`grading-outcomes`, `grading-outcomes-by-student`, `grading-summary`, `grading-items`) and `grading-insert-report-blocks` (`B`) for in-place `C-c C-c` refreshing.
+  - Added `grading-export-csv` (`C`) for RFC-4180 CSV export of totals, per-question scores, and LO percentages.
+- **PDF export polish**: Added `grading-cleanup-export-files` (default `t`) so `grading--export-feedback-file` deletes intermediate `.org`/`.tex`/`.aux`/`.log`/`.out` files after successful PDF generation (preserving them on failure), and added `i/N` progress messages in `grading-export-all-students`.
+
+### Grading Speed Pass & Meow Keypad Fix (`lisp/init-grading.el`)
+- **Fast point entry**: Added `grading-full-credit` (`f`), `grading-zero-credit` (`z`), `grading-clear-score` (`x`), and upgraded `grading-set-score` (`s`) with quick completions (`MAX`, `0`, `MAX/2`), numeric prefix arguments without prompts, `-N` deduction shorthand (clamped at `0` when `:MAX: > 0`), validation, and over-max confirmation.
+- **Auto-advance**: Added `grading-auto-advance` (default `t`) and `grading-advance-direction` (`'criterion` vs. `'student-criterion`) with live toggles (`t` / `d` in `grading-menu`) for student-by-student or horizontal grading.
+- **Navigation**: Added `grading-next-criterion` (`n`), `grading-prev-criterion` (`p`), `grading-next-ungraded` (`u`, skipping zero-max items and questions already graded via a scored zero-max `Miscellaneous` item), horizontal `grading-next-student-same-criterion` / `grading-prev-student-same-criterion` (`N` / `P`), and `grading-open-rubric` (`R`).
+- **Live score overlays**: Added non-destructive `after-string` heading badges (`grading-show-score-overlays`, `grading-refresh-overlays` `o`) showing running student, question, and criterion scores in `org-grader-mode` and clearing on mode exit.
+- **Comments & reusable comment bank**: Fixed `grading-leave-comments` (`i`) to append cleanly at the end of existing comment bodies (and open a clean line on empty entries), and added `grading-insert-comment` (`c`) pulling frequency-ranked comments from the same `:RUBRIC_ID:` across the gradebook plus canned bodies from the master rubric.
+- **One-keystroke `transient` menu & Meow keypad fix**: Added `grading-menu` using built-in `transient`. Bound it on `.` (`SPC a .`) and `G` (`SPC a G`)—plus `g` for `C-c a g`—because Meow Keypad intercepts lowercase `g` as `meow-keypad-ctrl-meta-prefix` (`C-M-`). Switched `org-grader-mode-prefix-map` and `org-grader-mode-map` to in-place `keymap-set` updates so reloading `init-grading.el` refreshes bindings immediately.
+
+### Unscored Criteria & `:MAX: 0` Miscellaneous Handling (`lisp/init-grading.el`)
+- Updated `grading--sum` and `grading--outcome-rows` to treat blank `:SCORE:` as `0` while always counting `:MAX:` toward totals, supporting `:MAX: 0` `"Miscellaneous"` items for alternative solutions.
+- Added question-level graded detection (`grading--question-graded-p`, `grading--records`, `grading--ungraded-questions`) so completely ungraded questions are excluded from class summaries and unused `Miscellaneous` items do not trigger false export warnings.
+- Improved PDF rendering in `grading--score-string` and `grading--feedback-org`: zero-max scores format as `N pts` (never `10/0`), unused zero-max items with no score or comment are omitted, and ungraded questions are clearly labeled.
+
+### Grading Correctness Pass (`lisp/init-grading.el`)
+- Fixed `grading--criterion-string` to initialize `:SCORE:` empty (so ungraded detection works) and fixed `grading-add-student` to climb to the enclosing assignment heading (`1- grading-student-level`) and insert at `grading-student-level`.
+- Widened `grading--records` and switched outcome sorting to `string-version-lessp` so `LO10` sorts after `LO2`.
+- Added pre-export duplicate-slug FERPA guard (`grading--student-slug` + `seen-slugs` check in `grading-export-all-students`), `:group 'grading` on export `defcustom`s, and docstring cleanups.
+
+---
+
+## 2026-12-16
+
+### Rubric ID Helper & YASnippet (`lisp/init-grading.el`)
+- Added `grading--slugify` and `grading-next-rubric-id` to auto-number unique `:RUBRIC_ID:` values from the enclosing level-1 question heading (incrementing past the highest existing suffix so deleted IDs are never reused), paired with an external auto-expanding `;ri` YASnippet for `org-mode`.
