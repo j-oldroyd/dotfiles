@@ -167,6 +167,11 @@ before the closing `>'."
   "Return today's date as a calendar absolute day number."
   (calendar-absolute-from-gregorian (calendar-current-date)))
 
+(defun course--iso-to-time (iso)
+  "Convert ISO date string \"YYYY-MM-DD\" to an Emacs time at local noon."
+  (pcase-let ((`(,month ,day ,year) (course--iso-to-gregorian iso)))
+    (encode-time (list 0 0 12 day month year nil -1 nil))))
+
 (defun course--format-lecture-entry (num abs-day &optional title state)
   "Return standardized Org text for a level-2 lecture entry.
 NUM is the lecture label (e.g., \"L01\"), ABS-DAY is the scheduled
@@ -361,14 +366,91 @@ Preserves any time-of-day or repeater suffix inside the timestamp."
           (setq max-num (max max-num (string-to-number (match-string 1 num-str)))))))
     (1+ max-num)))
 
+(defun course--read-holidays-calendar (&optional existing anchor-iso)
+  "Interactively select holiday dates and break ranges via `org-read-date'.
+EXISTING is an optional comma-separated holiday string to pre-populate.
+ANCHOR-ISO is an optional \"YYYY-MM-DD\" date used as the initial calendar
+focus (which then advances as dates are selected).  Returns a
+comma-separated holiday string (empty string if none)."
+  (let* ((items (when (and (stringp existing)
+                           (not (string-empty-p (string-trim existing))))
+                  (split-string (string-trim existing) "[,;]+" t "[ \t\n]+")))
+         (anchor-time (when (and (stringp anchor-iso)
+                                 (not (string-empty-p (string-trim anchor-iso))))
+                        (ignore-errors (course--iso-to-time anchor-iso))))
+         (global-hint (if course-semester-holidays
+                          (format " (+%d global)" (length course-semester-holidays))
+                        ""))
+         (done nil))
+    (while (not done)
+      (let* ((summary (if items (string-join items ", ") "none"))
+             (actions (if items
+                          "(d)ay, (r)ange, (u)ndo, (c)lear, (RET/q) done"
+                        "(d)ay, (r)ange, (RET/q) done"))
+             (choices (if items
+                          '(?d ?r ?u ?c ?q ?\r ?\n)
+                        '(?d ?r ?q ?\r ?\n)))
+             (prompt (format "Extra holidays%s [%s] — %s: "
+                             global-hint summary actions))
+             (ch (read-char-choice prompt choices)))
+        (pcase ch
+          (?d
+           (when-let* ((d (condition-case nil
+                              (org-read-date nil nil nil "Holiday date: "
+                                             anchor-time)
+                            (quit nil))))
+             (setq items (append items (list d))
+                   anchor-time (course--iso-to-time d))))
+          (?r
+           (when-let* ((s (condition-case nil
+                              (org-read-date nil nil nil "Break start date: "
+                                             anchor-time)
+                            (quit nil))))
+             (setq anchor-time (course--iso-to-time s))
+             (when-let* ((e (condition-case nil
+                                (org-read-date nil nil nil
+                                               (format "Break end date (from %s): " s)
+                                               anchor-time)
+                              (quit nil))))
+               (if (> (course--iso-to-abs s) (course--iso-to-abs e))
+                   (progn
+                     (message "Ignored break range: end %s is before start %s" e s)
+                     (unless noninteractive (sit-for 1.2)))
+                 (let ((entry (if (string= s e) s (format "%s..%s" s e))))
+                   (setq items (append items (list entry))
+                         anchor-time (course--iso-to-time e)))))))
+          (?u (setq items (butlast items)))
+          (?c (setq items nil))
+          ((or ?\r ?\n ?q) (setq done t)))))
+    (string-join items ", ")))
+
+(defun course-edit-holidays ()
+  "Interactively edit the current course's `:HOLIDAYS:' via Org Calendar."
+  (interactive)
+  (unless (derived-mode-p 'org-mode)
+    (user-error "Run `course-edit-holidays' inside an Org course buffer"))
+  (let* ((existing (org-with-point-at 1 (org-entry-get nil "HOLIDAYS")))
+         (anchor (org-with-point-at 1 (org-entry-get nil "TERM_START")))
+         (result (course--read-holidays-calendar existing anchor)))
+    (org-with-point-at 1
+      (if (string-empty-p result)
+          (org-entry-delete nil "HOLIDAYS")
+        (org-entry-put nil "HOLIDAYS" result)))
+    (message (if (string-empty-p result)
+                 "Cleared course :HOLIDAYS:"
+               "Updated course :HOLIDAYS: to %s")
+             result)
+    result))
+
 (defun course-generate-schedule (start-date end-date meeting-days &optional holidays)
   "Generate numbered `* Lectures' entries for the current course buffer.
 START-DATE and END-DATE are ISO strings \"YYYY-MM-DD\", MEETING-DAYS is a
 weekday specification such as \"MWF\" or \"TR\", and optional HOLIDAYS is
 a comma-separated string or list of extra holiday dates/ranges (merged
-with `course-semester-holidays').  Stores `:MEETING_DAYS:',
-`:TERM_START:', and `:TERM_END:' in the file's top property drawer.
-Returns the list of generated ISO date strings."
+with `course-semester-holidays').  Interactively, holidays and multi-day
+breaks are selected using Org's calendar interface (`org-read-date').
+Stores `:MEETING_DAYS:', `:TERM_START:', and `:TERM_END:' in the file's
+top property drawer.  Returns the list of generated ISO date strings."
   (interactive
    (progn
      (unless (derived-mode-p 'org-mode)
@@ -380,22 +462,29 @@ Returns the list of generated ISO date strings."
                             (unless (or (null d) (string-empty-p (string-trim d)))
                               (string-trim d)))
                           "MWF"))
-            (def-hols (or (org-with-point-at 1 (org-entry-get nil "HOLIDAYS")) ""))
+            (def-hols (org-with-point-at 1 (org-entry-get nil "HOLIDAYS")))
+            (start-default (when (and def-start
+                                      (not (string-empty-p (string-trim def-start))))
+                             (ignore-errors (course--iso-to-time def-start))))
             (start (org-read-date nil nil nil
-                                  (if (and def-start (not (string-empty-p def-start)))
+                                  (if start-default
                                       (format "Term start (current %s): " def-start)
-                                    "Term start: ")))
+                                    "Term start: ")
+                                  start-default))
+            (end-default (or (when (and def-end
+                                        (not (string-empty-p (string-trim def-end))))
+                               (ignore-errors (course--iso-to-time def-end)))
+                             (ignore-errors (course--iso-to-time start))))
             (end (org-read-date nil nil nil
                                 (if (and def-end (not (string-empty-p def-end)))
                                     (format "Term end (current %s): " def-end)
-                                  "Term end: ")))
+                                  "Term end: ")
+                                end-default))
             (days (completing-read
                    (format-prompt "Meeting days" def-days)
                    '("MWF" "TR" "MW" "MTWR" "MTWRF")
                    nil nil nil nil def-days))
-            (hols (read-string
-                   "Extra holidays/breaks (YYYY-MM-DD or START..END, comma-separated): "
-                   def-hols)))
+            (hols (course--read-holidays-calendar def-hols start)))
        (list start end days hols))))
   (unless (derived-mode-p 'org-mode)
     (user-error "Run `course-generate-schedule' inside an Org course buffer"))
@@ -403,7 +492,11 @@ Returns the list of generated ISO date strings."
          (canonical-days (course--format-meeting-days weekdays))
          (start-abs (course--iso-to-abs start-date))
          (end-abs (course--iso-to-abs end-date))
-         (holiday-ranges (course--effective-holidays holidays))
+         (holiday-ranges
+          (if (stringp holidays)
+              (append (course--parse-holiday-spec course-semester-holidays)
+                      (course--parse-holiday-spec holidays))
+            (course--effective-holidays holidays)))
          (dates (course--generate-meeting-dates
                  start-abs end-abs weekdays holiday-ranges))
          (existing (course--collect-lectures)))
@@ -423,9 +516,11 @@ Returns the list of generated ISO date strings."
           (org-entry-put nil "MEETING_DAYS" canonical-days)
           (org-entry-put nil "TERM_START" start-date)
           (org-entry-put nil "TERM_END" end-date)
-          (when (and (stringp holidays)
-                     (not (string-empty-p (string-trim holidays))))
-            (org-entry-put nil "HOLIDAYS" (string-trim holidays))))
+          (when (stringp holidays)
+            (let ((trimmed (string-trim holidays)))
+              (if (string-empty-p trimmed)
+                  (org-entry-delete nil "HOLIDAYS")
+                (org-entry-put nil "HOLIDAYS" trimmed)))))
         (course--goto-lectures)
         (let* ((sec-end (save-excursion
                           (org-end-of-subtree t t)
